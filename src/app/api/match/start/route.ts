@@ -1,0 +1,130 @@
+import { NextResponse } from 'next/server';
+import { createClient as createServerSupabase } from '@/lib/supabase/server';
+import { broadcastEvent, getAdminClient } from '@/lib/supabase/admin';
+import {
+  generateSpawnPositions,
+  getActiveRadiusForRound,
+} from '@/game/math/arenaGeometry';
+
+export async function POST(request: Request) {
+  try {
+    const supabase = await createServerSupabase();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
+
+    const { roomId } = (await request.json().catch(() => ({}))) as { roomId?: string };
+    if (!roomId) return NextResponse.json({ error: 'roomId requerido' }, { status: 400 });
+
+    const admin = getAdminClient();
+
+    const { data: room } = await admin
+      .from('rooms')
+      .select('*')
+      .eq('id', roomId)
+      .single();
+
+    if (!room) return NextResponse.json({ error: 'Sala no encontrada' }, { status: 404 });
+    if (!room.is_ranked && room.host_id !== user.id) {
+      return NextResponse.json(
+        { error: 'Solo el host puede iniciar la partida' },
+        { status: 403 }
+      );
+    }
+
+    const { data: players } = await admin
+      .from('room_players')
+      .select('user_id')
+      .eq('room_id', roomId);
+
+    if (!players || players.length < 2) {
+      return NextResponse.json(
+        { error: 'Se necesitan al menos 2 jugadores para iniciar' },
+        { status: 400 }
+      );
+    }
+
+    const { data: match, error: matchErr } = await admin
+      .from('matches')
+      .insert({
+        room_id: roomId,
+        is_ranked: room.is_ranked,
+      })
+      .select('*')
+      .single();
+
+    if (matchErr || !match) {
+      return NextResponse.json({ error: 'Error creando la partida' }, { status: 500 });
+    }
+
+    await admin
+      .from('room_players')
+      .update({ is_alive: true, score_in_match: 0, disconnected_at: null })
+      .eq('room_id', roomId);
+
+    await admin.from('rooms').update({ status: 'playing' }).eq('id', roomId);
+
+    const seed = Math.floor(Math.random() * 2_000_000_000);
+    const showSeconds = Number(room.settings?.showSeconds ?? 4);
+    const hideSeconds = Number(room.settings?.hideSeconds ?? 12);
+    const serverNowMs = Date.now();
+    const showEndsAtMs = serverNowMs + showSeconds * 1000;
+    const hideEndsAtMs = showEndsAtMs + hideSeconds * 1000;
+
+    const activeRadius = getActiveRadiusForRound(1);
+    const spawnList = generateSpawnPositions(players.length, activeRadius, seed);
+    const spawns: Record<string, { x: number; z: number; angle: number }> = {};
+    players.forEach((p, idx) => {
+      spawns[p.user_id] = spawnList[idx];
+    });
+
+    const { data: round, error: roundErr } = await admin
+      .from('rounds')
+      .insert({
+        match_id: match.id,
+        round_number: 1,
+        seed,
+        phase: 'show',
+        phase_ends_at: new Date(hideEndsAtMs).toISOString(),
+        floor_state: {
+          activeRadius,
+          spawns,
+          showEndsAtMs,
+          hideEndsAtMs,
+        },
+      })
+      .select('id')
+      .single();
+
+    if (roundErr || !round) {
+      return NextResponse.json({ error: 'Error creando ronda inicial' }, { status: 500 });
+    }
+
+    await broadcastEvent(`room:${roomId}`, 'match_started', {
+      serverNowMs,
+      matchId: match.id,
+      roundId: round.id,
+      roundNumber: 1,
+      seed,
+      activeRadius,
+      spawns,
+      showEndsAtMs,
+      hideEndsAtMs,
+    });
+
+    return NextResponse.json({
+      ok: true,
+      matchId: match.id,
+      roundId: round.id,
+      serverNowMs,
+      showEndsAtMs,
+      hideEndsAtMs,
+    });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Error iniciando partida' },
+      { status: 500 }
+    );
+  }
+}

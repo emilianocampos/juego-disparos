@@ -36,6 +36,27 @@ const PLAYER_COLORS = [
   '#EC4899',
 ];
 
+async function invokeAuthoritative(
+  edgeFn: string,
+  apiPath: string,
+  body: Record<string, unknown>
+) {
+  try {
+    const supabase = createClient();
+    const { data, error } = await supabase.functions.invoke(edgeFn, { body });
+    if (!error && data) return data;
+  } catch {
+    // Fallback to Next.js authoritative API route
+  }
+
+  const res = await fetch(apiPath, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return res.json();
+}
+
 export interface RoomMember {
   user_id: string;
   is_ready: boolean;
@@ -244,9 +265,11 @@ export function RoomClient({
 
     // Attempt reconnect if room is already playing
     if (room.status === 'playing') {
-      supabase.functions
-        .invoke('handle_disconnect', { body: { roomId: room.id, action: 'reconnect' } })
-        .then(({ data }) => {
+      invokeAuthoritative('handle_disconnect', '/api/match/reconnect', {
+        roomId: room.id,
+        action: 'reconnect',
+      })
+        .then((data) => {
           if (data?.latestRound && !data.latestRound.resolved_at) {
             const fs = data.latestRound.floor_state;
             applyRoundStart(
@@ -293,9 +316,8 @@ export function RoomClient({
         resolveRequestedRef.current !== currentRoundIdRef.current
       ) {
         resolveRequestedRef.current = currentRoundIdRef.current;
-        const supabase = createClient();
-        await supabase.functions.invoke('resolve_round', {
-          body: { roundId: currentRoundIdRef.current },
+        await invokeAuthoritative('resolve_round', '/api/match/resolve', {
+          roundId: currentRoundIdRef.current,
         });
         return;
       }
@@ -322,20 +344,17 @@ export function RoomClient({
     }
 
     state.lockLocalShot();
-    const supabase = createClient();
-    const { data } = await supabase.functions.invoke('lock_shot', {
-      body: {
-        roundId: currentRoundIdRef.current,
-        x: me.x,
-        z: me.z,
-        angle: me.angle,
-      },
+    const data = await invokeAuthoritative('lock_shot', '/api/match/lock', {
+      roundId: currentRoundIdRef.current,
+      x: me.x,
+      z: me.z,
+      angle: me.angle,
     });
 
     if (data?.allLocked && resolveRequestedRef.current !== currentRoundIdRef.current) {
       resolveRequestedRef.current = currentRoundIdRef.current;
-      await supabase.functions.invoke('resolve_round', {
-        body: { roundId: currentRoundIdRef.current },
+      await invokeAuthoritative('resolve_round', '/api/match/resolve', {
+        roundId: currentRoundIdRef.current,
       });
     }
   }, []);
@@ -388,16 +407,14 @@ export function RoomClient({
     setStarting(true);
     setError(null);
     try {
-      const supabase = createClient();
-      const { data, error: fnError } = await supabase.functions.invoke('start_match', {
-        body: { roomId: room.id },
+      const data = await invokeAuthoritative('start_match', '/api/match/start', {
+        roomId: room.id,
       });
-      if (fnError || data?.error) {
-        setError(
-          data?.error ??
-            'No se pudo iniciar la partida. Asegurate de tener desplegadas las Edge Functions en Supabase.'
-        );
+      if (data?.error) {
+        setError(data.error);
       }
+    } catch {
+      setError('No se pudo iniciar la partida. Intentá de nuevo.');
     } finally {
       setStarting(false);
     }
