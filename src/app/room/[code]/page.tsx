@@ -119,6 +119,9 @@ export default async function RoomPage({
     await broadcastEvent(`room:${room.id}`, 'members_updated', {
       members: initialMembers,
     });
+    if (room.is_public) {
+      await broadcastEvent('public-lobby-rooms', 'rooms_updated', { roomId: room.id });
+    }
   }
 
   return (

@@ -29,25 +29,10 @@ export function RoomList({ userId, username, initialRooms }: RoomListProps) {
   async function fetchRooms() {
     setRefreshing(true);
     try {
-      const supabase = createClient();
-      const { data } = await supabase
-        .from('rooms')
-        .select('*, room_players(count)')
-        .eq('is_public', true)
-        .eq('is_ranked', false)
-        .eq('status', 'lobby')
-        .order('created_at', { ascending: false })
-        .limit(20);
-
-      if (data) {
-        const mapped = data.map((r) => {
-          const rp = (r as unknown as { room_players?: Array<{ count: number }> }).room_players;
-          return {
-            ...(r as Room),
-            player_count: rp?.[0]?.count ?? 0,
-          };
-        });
-        setRooms(mapped);
+      const res = await fetch('/api/rooms/public', { cache: 'no-store' });
+      const data = await res.json().catch(() => null);
+      if (Array.isArray(data?.rooms)) {
+        setRooms(data.rooms as RoomWithCount[]);
       }
     } finally {
       setRefreshing(false);
@@ -55,26 +40,21 @@ export function RoomList({ userId, username, initialRooms }: RoomListProps) {
   }
 
   useEffect(() => {
+    fetchRooms();
     const supabase = createClient();
     const channel = supabase
       .channel('public-lobby-rooms')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'rooms' },
-        () => {
-          fetchRooms();
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'room_players' },
-        () => {
-          fetchRooms();
-        }
-      )
+      .on('broadcast', { event: 'rooms_updated' }, () => {
+        fetchRooms();
+      })
       .subscribe();
 
+    const poll = setInterval(() => {
+      fetchRooms();
+    }, 4000);
+
     return () => {
+      clearInterval(poll);
       supabase.removeChannel(channel);
     };
   }, []);

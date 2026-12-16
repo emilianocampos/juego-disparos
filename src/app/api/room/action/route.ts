@@ -79,6 +79,7 @@ export async function POST(request: Request) {
         });
         await admin.from('room_players').delete().eq('room_id', room.id);
         await admin.from('rooms').delete().eq('id', room.id);
+        await broadcastEvent('public-lobby-rooms', 'rooms_updated', { roomId: room.id });
         return NextResponse.json({ ok: true, closed: true });
       }
 
@@ -91,10 +92,12 @@ export async function POST(request: Request) {
       const members = await fetchNormalizedMembers(room.id);
       if (members.length === 0 && room.status === 'lobby') {
         await admin.from('rooms').delete().eq('id', room.id);
+        await broadcastEvent('public-lobby-rooms', 'rooms_updated', { roomId: room.id });
         return NextResponse.json({ ok: true, closed: true });
       }
 
       await broadcastEvent(`room:${room.id}`, 'members_updated', { members });
+      await broadcastEvent('public-lobby-rooms', 'rooms_updated', { roomId: room.id });
       return NextResponse.json({ ok: true, members });
     }
 

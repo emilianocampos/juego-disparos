@@ -135,6 +135,7 @@ export async function POST(request: Request) {
       showEndsAtMs,
       hideEndsAtMs,
     });
+    await broadcastEvent('public-lobby-rooms', 'rooms_updated', { roomId });
 
     return NextResponse.json({
       ok: true,

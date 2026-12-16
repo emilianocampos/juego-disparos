@@ -3,7 +3,6 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Globe, Lock, Loader2, X } from 'lucide-react';
-import { createClient } from '@/lib/supabase/client';
 import { GAME_CONSTANTS } from '@/game/constants';
 
 interface CreateRoomModalProps {
@@ -12,16 +11,7 @@ interface CreateRoomModalProps {
   onClose: () => void;
 }
 
-function generateRoomCode(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let code = '';
-  for (let i = 0; i < 6; i++) {
-    code += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return code;
-}
-
-export function CreateRoomModal({ userId, username, onClose }: CreateRoomModalProps) {
+export function CreateRoomModal({ username, onClose }: CreateRoomModalProps) {
   const router = useRouter();
   const [name, setName] = useState(`Arena de ${username}`);
   const [isPublic, setIsPublic] = useState(true);
@@ -36,46 +26,24 @@ export function CreateRoomModal({ userId, username, onClose }: CreateRoomModalPr
     setError(null);
 
     try {
-      const supabase = createClient();
-      const code = generateRoomCode();
-
-      const { data: room, error: roomError } = await supabase
-        .from('rooms')
-        .insert({
-          code,
+      const res = await fetch('/api/rooms/public', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
           name: name.trim() || `Arena de ${username}`,
-          is_public: isPublic,
-          is_ranked: false,
-          host_id: userId,
-          max_players: maxPlayers,
-          status: 'lobby',
-          settings: {
-            showSeconds: GAME_CONSTANTS.SHOW_PHASE_SECONDS,
-            hideSeconds,
-            hitboxRadius: GAME_CONSTANTS.HITBOX_RADIUS,
-          },
-        })
-        .select('id, code')
-        .single();
-
-      if (roomError || !room) {
-        setError(roomError?.message ?? 'No se pudo crear la sala.');
-        return;
-      }
-
-      const { error: joinError } = await supabase.from('room_players').insert({
-        room_id: room.id,
-        user_id: userId,
-        is_ready: false,
-        is_alive: true,
+          isPublic,
+          maxPlayers,
+          hideSeconds,
+        }),
       });
+      const data = await res.json();
 
-      if (joinError) {
-        setError(joinError.message);
+      if (!res.ok || !data?.room?.code) {
+        setError(data?.error ?? 'No se pudo crear la sala.');
         return;
       }
 
-      router.push(`/room/${room.code}`);
+      router.push(`/room/${data.room.code}`);
     } catch {
       setError('Error al crear la sala. Intentá de nuevo.');
     } finally {
