@@ -140,6 +140,7 @@ Deno.serve(async (req) => {
       .eq('id', matchId);
 
     await admin.from('rooms').update({ status: 'finished' }).eq('id', roomId);
+    await admin.from('room_players').delete().eq('room_id', roomId);
 
     await broadcastEvent(`room:${roomId}`, 'reveal', {
       serverNowMs,
@@ -152,6 +153,11 @@ Deno.serve(async (req) => {
       winnerId,
       isTie,
     });
+
+    // Delete finished room immediately so no stale rooms remain
+    await admin.from('room_players').delete().eq('room_id', roomId);
+    await admin.from('rooms').delete().eq('id', roomId);
+    await admin.from('rooms').delete().eq('status', 'finished');
 
     return jsonResponse({ ok: true, matchEnded: true, winnerId, isTie });
   }

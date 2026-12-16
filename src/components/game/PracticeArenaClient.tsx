@@ -270,9 +270,21 @@ export function PracticeArenaClient({ username }: { username: string }) {
     useGameStore.getState().lockLocalShot();
   }, []);
 
+  const handleLocalFall = useCallback(() => {
+    const state = useGameStore.getState();
+    const alive = Object.values(state.players).filter((p) => p.alive);
+    if (alive.length <= 1) {
+      setTimeout(() => {
+        useGameStore
+          .getState()
+          .setMatchEnded(alive.length === 1 ? alive[0].id : null, alive.length === 0);
+      }, 1400);
+    }
+  }, []);
+
   return (
     <div className="relative h-[100dvh] w-screen overflow-hidden bg-[#060a16]">
-      <ArenaCanvas onFireShot={handleFireShot} />
+      <ArenaCanvas onFireShot={handleFireShot} onPlayerFall={handleLocalFall} />
       <GameHUD />
       <TouchControls onFireShot={handleFireShot} />
       <RotateDeviceOverlay />

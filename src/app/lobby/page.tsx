@@ -6,6 +6,7 @@ import { AppHeader } from '@/components/ui/AppHeader';
 import { AvatarBadge } from '@/components/ui/AvatarBadge';
 import { RoomList } from '@/components/lobby/RoomList';
 import { RankedQueueCard } from '@/components/lobby/RankedQueueCard';
+import { OnlinePlayersChallenge } from '@/components/lobby/OnlinePlayersChallenge';
 import { t } from '@/lib/i18n';
 import type { Profile, PlayerStats, Room } from '@/lib/supabase/types';
 
@@ -108,6 +109,14 @@ export default async function LobbyPage() {
         </section>
 
         <RankedQueueCard userId={profile.id} />
+
+        <OnlinePlayersChallenge
+          currentUser={{
+            id: profile.id,
+            username: profile.username ?? 'Piloto',
+            avatar: profile.avatar,
+          }}
+        />
 
         <RoomList
           userId={profile.id}

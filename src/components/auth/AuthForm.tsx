@@ -46,7 +46,13 @@ export function AuthForm() {
           },
         });
         if (signUpError) {
-          setError(signUpError.message);
+          if (signUpError.message.toLowerCase().includes('rate limit')) {
+            setError(
+              'Límite de mails de Supabase alcanzado (2 por hora en plan gratis). Desactivá "Confirm email" en Supabase → Authentication → Providers → Email.'
+            );
+          } else {
+            setError(signUpError.message);
+          }
           return;
         }
         if (data.session) {

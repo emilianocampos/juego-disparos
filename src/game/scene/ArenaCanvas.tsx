@@ -19,6 +19,7 @@ import { clampPointToOctagon, isPointInsideOctagon } from '@/game/math/raycast';
 
 interface ArenaCanvasProps {
   onFireShot?: () => void;
+  onPlayerFall?: () => void;
 }
 
 const aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.85);
@@ -96,7 +97,7 @@ function AdaptivePerformanceMonitor({
   return null;
 }
 
-function LocalMovementController() {
+function LocalMovementController({ onPlayerFall }: { onPlayerFall?: () => void }) {
   const keysRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -148,6 +149,7 @@ function LocalMovementController() {
       const activeR = getActiveRadiusForRound(state.roundNumber);
       if (!isPointInsideOctagon(next.x, next.z, activeR + 0.12)) {
         state.eliminateByFall(state.localPlayerId);
+        onPlayerFall?.();
         return;
       }
     }
@@ -168,9 +170,11 @@ function LocalMovementController() {
 function ArenaSceneContent({
   effectiveQuality,
   onAutoQualityChange,
+  onPlayerFall,
 }: {
   effectiveQuality: 'low' | 'medium' | 'high';
   onAutoQualityChange: (q: 'low' | 'medium' | 'high') => void;
+  onPlayerFall?: () => void;
 }) {
   const seed = useGameStore((s) => s.seed);
   const roundNumber = useGameStore((s) => s.roundNumber);
@@ -188,7 +192,7 @@ function ArenaSceneContent({
     <>
       <EnvironmentSky />
       <CameraRig />
-      <LocalMovementController />
+      <LocalMovementController onPlayerFall={onPlayerFall} />
       <AdaptivePerformanceMonitor onQualityChange={onAutoQualityChange} />
 
       <OctagonCage />
@@ -228,7 +232,7 @@ function ArenaSceneContent({
   );
 }
 
-export function ArenaCanvas({ onFireShot }: ArenaCanvasProps) {
+export function ArenaCanvas({ onFireShot, onPlayerFall }: ArenaCanvasProps) {
   const qualitySetting = useSettingsStore((s) => s.quality);
   const [autoQuality, setAutoQuality] = useState<'low' | 'medium' | 'high'>('high');
 
@@ -264,6 +268,7 @@ export function ArenaCanvas({ onFireShot }: ArenaCanvasProps) {
         <ArenaSceneContent
           effectiveQuality={effectiveQuality}
           onAutoQualityChange={setAutoQuality}
+          onPlayerFall={onPlayerFall}
         />
       </Canvas>
     </div>

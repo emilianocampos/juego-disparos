@@ -83,7 +83,7 @@ export async function POST(request: Request) {
         | { id: string; code: string; is_ranked: boolean; status: string }
         | undefined;
 
-      if (roomInfo?.is_ranked && roomInfo.status !== 'finished') {
+      if (roomInfo?.is_ranked && roomInfo.status === 'lobby') {
         await admin.from('matchmaking_queue').delete().eq('user_id', user.id);
         return NextResponse.json({
           matched: true,

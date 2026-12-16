@@ -6,6 +6,7 @@ import {
   getActiveRadiusForRound,
 } from '@/game/math/arenaGeometry';
 import { resolveRoundHits, type PlayerLockInput } from '@/game/math/raycast';
+import { finalizeMatchOnServer } from '@/lib/game/finalizeMatchServer';
 
 export async function POST(request: Request) {
   try {
@@ -120,12 +121,25 @@ export async function POST(request: Request) {
       const winnerId = survivors.length === 1 ? survivors[0] : null;
       const isTie = survivors.length === 0;
 
+      const { data: allParticipants } = await admin
+        .from('room_players')
+        .select('user_id')
+        .eq('room_id', roomId);
+
       await admin
         .from('matches')
         .update({ ended_at: new Date().toISOString(), winner_id: winnerId })
         .eq('id', matchId);
 
-      await admin.from('rooms').update({ status: 'finished' }).eq('id', roomId);
+      // Award authoritative casual points (+ Ranked LP if ranked) before deleting room
+      await finalizeMatchOnServer({
+        matchId,
+        roomId,
+        isRanked: Boolean(matchInfo?.is_ranked),
+        winnerId,
+        isTie,
+        participantIds: (allParticipants ?? []).map((p) => p.user_id as string),
+      });
 
       await broadcastEvent(`room:${roomId}`, 'reveal', {
         serverNowMs,
@@ -138,6 +152,11 @@ export async function POST(request: Request) {
         winnerId,
         isTie,
       });
+
+      // Delete this finished room and any leftover finished rooms immediately
+      await admin.from('room_players').delete().eq('room_id', roomId);
+      await admin.from('rooms').delete().eq('id', roomId);
+      await admin.from('rooms').delete().eq('status', 'finished');
 
       return NextResponse.json({ ok: true, matchEnded: true, winnerId, isTie });
     }

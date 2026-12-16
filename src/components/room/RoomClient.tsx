@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ArrowLeft,
@@ -109,6 +108,28 @@ export function RoomClient({
 
   const isHost = room.host_id === currentUser.id;
   const myMember = members.find((m) => m.user_id === currentUser.id);
+
+  // Reset global game store when entering a lobby room or leaving the page
+  useEffect(() => {
+    if (initialRoom.status !== 'playing') {
+      useGameStore.getState().initMatch({
+        mode: 'online',
+        localPlayerId: currentUser.id,
+        seed: 1337,
+        players: {},
+        roundNumber: 1,
+      });
+    }
+    return () => {
+      useGameStore.getState().initMatch({
+        mode: 'online',
+        localPlayerId: currentUser.id,
+        seed: 1337,
+        players: {},
+        roundNumber: 1,
+      });
+    };
+  }, [currentUser.id, initialRoom.id, initialRoom.status]);
 
   const applyRoundStart = useCallback(
     (payload: NextRoundPayload, serverNowMs: number, memberList: RoomMember[]) => {
@@ -235,6 +256,20 @@ export function RoomClient({
           });
         }
       })
+      .on('broadcast', { event: 'player_fell' }, ({ payload }) => {
+        const fellUid = payload?.userId as string | undefined;
+        if (!fellUid) return;
+        useGameStore.getState().eliminateByFall(fellUid);
+      })
+      .on('broadcast', { event: 'match_ended' }, ({ payload }) => {
+        pendingNextRoundRef.current = null;
+        useGameStore
+          .getState()
+          .setMatchEnded(payload?.winnerId ?? null, Boolean(payload?.isTie));
+        setTimeout(() => {
+          router.replace('/lobby');
+        }, 6000);
+      })
       .on('broadcast', { event: 'reveal' }, ({ payload }) => {
         const offset = (payload.serverNowMs as number) - Date.now();
         useGameStore.getState().setClockOffsetMs(offset);
@@ -249,7 +284,10 @@ export function RoomClient({
             useGameStore
               .getState()
               .setMatchEnded(payload.winnerId ?? null, Boolean(payload.isTie));
-          }, 4200);
+          }, 3200);
+          setTimeout(() => {
+            router.replace('/lobby');
+          }, 8500);
         } else if (payload.nextRound) {
           pendingNextRoundRef.current = payload.nextRound as NextRoundPayload;
         }
@@ -420,11 +458,19 @@ export function RoomClient({
     }
   }
 
-  // LIVE ONLINE ARENA VIEW
+  const handleLocalFall = useCallback(async () => {
+    await fetch('/api/match/fall', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomId: room.id }),
+    }).catch(() => {});
+  }, [room.id]);
+
+  // LIVE ONLINE ARENA VIEW (stays active during REVEAL and game_end even after room is deleted/finished)
   if (room.status === 'playing' || phase !== 'waiting') {
     return (
       <div className="relative h-[100dvh] w-screen overflow-hidden bg-[#060a16]">
-        <ArenaCanvas onFireShot={handleFireShot} />
+        <ArenaCanvas onFireShot={handleFireShot} onPlayerFall={handleLocalFall} />
         <GameHUD />
         <TouchControls onFireShot={handleFireShot} />
         <RotateDeviceOverlay />
@@ -444,15 +490,16 @@ export function RoomClient({
                       : `Ganó ${arenaPlayers[winnerId ?? '']?.username ?? 'Rival'}`}
                 </h2>
                 <p className="mt-1 text-xs text-slate-400">
-                  Sala {room.name} ({room.is_ranked ? 'Ranked' : 'Casual'})
+                  La sala se cerró automáticamente. Volviendo al Lobby...
                 </p>
               </div>
-              <Link
-                href="/lobby"
-                className="flex w-full items-center justify-center rounded-xl bg-gradient-to-r from-blue-600 to-cyan-400 px-4 py-2.5 text-sm font-black text-slate-950"
+              <button
+                type="button"
+                onClick={() => router.replace('/lobby')}
+                className="flex w-full items-center justify-center rounded-xl bg-gradient-to-r from-blue-600 to-cyan-400 px-4 py-2.5 text-sm font-black text-slate-950 cursor-pointer"
               >
-                Volver al Lobby
-              </Link>
+                Volver al Lobby ahora
+              </button>
             </div>
           </div>
         )}

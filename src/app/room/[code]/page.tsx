@@ -42,6 +42,10 @@ export default async function RoomPage({
 
   const room = roomData as Room;
 
+  if (room.status === 'finished') {
+    redirect('/lobby');
+  }
+
   // Auto-join player if room is in lobby and not full
   const { data: existingMembership } = await supabase
     .from('room_players')
