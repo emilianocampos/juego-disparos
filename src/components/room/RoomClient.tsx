@@ -20,6 +20,7 @@ import { ShareInviteButton } from '@/components/lobby/ShareInviteButton';
 import { ArenaCanvas } from '@/game/scene/ArenaCanvas';
 import { GameHUD } from '@/components/hud/GameHUD';
 import { TouchControls } from '@/components/hud/TouchControls';
+import { RotateDeviceOverlay } from '@/components/hud/RotateDeviceOverlay';
 import { useGameStore, type ArenaPlayer } from '@/game/store/useGameStore';
 import type { Profile, Room } from '@/lib/supabase/types';
 import type { RoundResolution } from '@/game/math/raycast';
@@ -409,6 +410,7 @@ export function RoomClient({
         <ArenaCanvas onFireShot={handleFireShot} />
         <GameHUD />
         <TouchControls onFireShot={handleFireShot} />
+        <RotateDeviceOverlay />
 
         {phase === 'game_end' && (
           <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">

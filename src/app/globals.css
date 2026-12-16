@@ -117,3 +117,21 @@ body {
 .octagon-driver-popover .driver-popover-close-btn {
   color: #94a3b8;
 }
+
+@keyframes rotate-phone-landscape {
+  0%,
+  18% {
+    transform: rotate(0deg);
+  }
+  48%,
+  78% {
+    transform: rotate(-90deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+.animate-rotate-phone {
+  animation: rotate-phone-landscape 2.6s ease-in-out infinite;
+}

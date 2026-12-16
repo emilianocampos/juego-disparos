@@ -7,6 +7,7 @@ import { ArenaCanvas } from '@/game/scene/ArenaCanvas';
 import { GameHUD } from '@/components/hud/GameHUD';
 import { TouchControls } from '@/components/hud/TouchControls';
 import { TutorialTour, hasSeenTutorial } from '@/components/hud/TutorialTour';
+import { RotateDeviceOverlay } from '@/components/hud/RotateDeviceOverlay';
 import { useGameStore, type ArenaPlayer } from '@/game/store/useGameStore';
 import { GAME_CONSTANTS } from '@/game/constants';
 import { generateSpawnPositions, getActiveRadiusForRound } from '@/game/math/arenaGeometry';
@@ -274,6 +275,7 @@ export function PracticeArenaClient({ username }: { username: string }) {
       <ArenaCanvas onFireShot={handleFireShot} />
       <GameHUD />
       <TouchControls onFireShot={handleFireShot} />
+      <RotateDeviceOverlay />
       <TutorialTour active={showTutorial} onComplete={handleTutorialComplete} />
 
       {/* Back to lobby & bot count selector */}

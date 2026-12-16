@@ -701,25 +701,25 @@ begin
   perform cron.schedule(
     'octagon_cleanup_stale_rooms',
     '*/30 * * * *',
-    $$select public.cleanup_stale_rooms();$$
+    'select public.cleanup_stale_rooms();'
   );
 
   perform cron.schedule(
     'octagon_recalc_diamante_rojo',
     '0 * * * *',
-    $$select public.recalculate_diamante_rojo();$$
+    'select public.recalculate_diamante_rojo();'
   );
 
   perform cron.schedule(
     'octagon_ranked_inactivity_decay',
     '0 4 * * *',
-    $$select public.apply_ranked_inactivity_decay();$$
+    'select public.apply_ranked_inactivity_decay();'
   );
 
   perform cron.schedule(
     'octagon_reset_weekly_leaderboard',
     '0 0 * * 1',
-    $$select public.reset_weekly_leaderboard();$$
+    'select public.reset_weekly_leaderboard();'
   );
 exception
   when others then

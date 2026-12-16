@@ -9,11 +9,32 @@ interface RankedQueueCardProps {
   userId: string;
 }
 
+async function callRankedQueue(action: 'join' | 'poll' | 'leave') {
+  // Try Supabase Edge Function first; fall back to Next.js authoritative API route
+  try {
+    const supabase = createClient();
+    const { data, error } = await supabase.functions.invoke('ranked_queue_join', {
+      body: { action },
+    });
+    if (!error && data) return data;
+  } catch {
+    // Fallback below
+  }
+
+  const res = await fetch('/api/ranked/queue', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action }),
+  });
+  return res.json();
+}
+
 export function RankedQueueCard({ userId }: RankedQueueCardProps) {
   const router = useRouter();
   const [inQueue, setInQueue] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [windowMmr, setWindowMmr] = useState(100);
+  const [queueSize, setQueueSize] = useState(1);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -28,13 +49,13 @@ export function RankedQueueCard({ userId }: RankedQueueCardProps) {
       });
     }, 1000);
 
-    // Poll every 4s to expand window / matchmake on Edge Function
+    // Poll every 2.5s to expand window and pair with anyone else searching
     const poll = setInterval(async () => {
       try {
-        const supabase = createClient();
-        const { data } = await supabase.functions.invoke('ranked_queue_join', {
-          body: { action: 'poll' },
-        });
+        const data = await callRankedQueue('poll');
+        if (typeof data?.queueSize === 'number') {
+          setQueueSize(data.queueSize);
+        }
         if (data?.matched && data?.roomCode) {
           setInQueue(false);
           router.push(`/room/${data.roomCode}`);
@@ -42,9 +63,9 @@ export function RankedQueueCard({ userId }: RankedQueueCardProps) {
       } catch {
         // Ignore transient poll errors
       }
-    }, 4000);
+    }, 2500);
 
-    // Subscribe to realtime notification if another player triggers our match
+    // Instant Realtime notification when another player pairs with us
     const supabase = createClient();
     const channel = supabase
       .channel(`ranked-user:${userId}`)
@@ -67,17 +88,7 @@ export function RankedQueueCard({ userId }: RankedQueueCardProps) {
     setLoading(true);
     setError(null);
     try {
-      const supabase = createClient();
-      const { data, error: fnError } = await supabase.functions.invoke('ranked_queue_join', {
-        body: { action: 'join' },
-      });
-
-      if (fnError) {
-        setError(
-          'Desplegá las Edge Functions en Supabase (`ranked_queue_join`) para activar el matchmaking Ranked.'
-        );
-        return;
-      }
+      const data = await callRankedQueue('join');
 
       if (data?.error) {
         setError(data.error);
@@ -91,6 +102,7 @@ export function RankedQueueCard({ userId }: RankedQueueCardProps) {
 
       setElapsedSec(0);
       setWindowMmr(100);
+      setQueueSize(data?.queueSize ?? 1);
       setInQueue(true);
     } catch {
       setError('No se pudo conectar con la cola Ranked.');
@@ -102,10 +114,7 @@ export function RankedQueueCard({ userId }: RankedQueueCardProps) {
   async function handleLeaveQueue() {
     setLoading(true);
     try {
-      const supabase = createClient();
-      await supabase.functions.invoke('ranked_queue_join', {
-        body: { action: 'leave' },
-      });
+      await callRankedQueue('leave');
     } finally {
       setInQueue(false);
       setElapsedSec(0);
@@ -125,7 +134,7 @@ export function RankedQueueCard({ userId }: RankedQueueCardProps) {
             Cola Competitiva (MMR)
           </h2>
           <p className="text-xs text-slate-400">
-            Matchmaking público automático. Subí de Madera IV hasta el Top 50 Diamante Rojo.
+            Te empareja automáticamente con otros jugadores que aprieten &ldquo;Buscar partida&rdquo; (2 a 8 jugadores).
           </p>
         </div>
       </div>
@@ -136,10 +145,10 @@ export function RankedQueueCard({ userId }: RankedQueueCardProps) {
             <Loader2 className="h-5 w-5 animate-spin text-cyan-300" />
             <div>
               <p className="text-sm font-black text-white">
-                Buscando partida... {elapsedSec}s
+                Buscando rival en cola... {elapsedSec}s
               </p>
               <p className="text-[11px] text-cyan-200/80">
-                Ventana MMR actual: ±{windowMmr} (se amplía cada 10 s)
+                En cola compatibles: {queueSize} · Ventana MMR: ±{windowMmr}
               </p>
             </div>
           </div>

@@ -147,7 +147,7 @@ Deno.serve(async (req) => {
     );
   });
 
-  if (candidates.length >= 3) {
+  if (candidates.length >= 2) {
     const selected = candidates.slice(0, 8);
     const code = generateRankedCode();
 
