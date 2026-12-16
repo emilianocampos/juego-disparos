@@ -108,6 +108,9 @@ export function RoomClient({
 
   const isHost = room.host_id === currentUser.id;
   const myMember = members.find((m) => m.user_id === currentUser.id);
+  const readyCount = members.filter((m) => m.is_ready).length;
+  const allReady = members.length >= 2 && readyCount === members.length;
+  const autoStartTriggeredRef = useRef(false);
 
   // Reset global game store when entering a lobby room or leaving the page
   useEffect(() => {
@@ -431,6 +434,16 @@ export function RoomClient({
       .eq('id', room.id);
   }
 
+  async function handleUpdateMaxPlayers(maxPlayers: number) {
+    if (!isHost || room.is_ranked) return;
+    const clamped = Math.max(Math.max(2, members.length), Math.min(8, maxPlayers));
+    const supabase = createClient();
+    await supabase
+      .from('rooms')
+      .update({ max_players: clamped })
+      .eq('id', room.id);
+  }
+
   async function handleLeaveRoom() {
     const supabase = createClient();
     await supabase
@@ -441,7 +454,7 @@ export function RoomClient({
     router.push('/lobby');
   }
 
-  async function handleStartMatch() {
+  const handleStartMatch = useCallback(async () => {
     setStarting(true);
     setError(null);
     try {
@@ -450,13 +463,32 @@ export function RoomClient({
       });
       if (data?.error) {
         setError(data.error);
+        autoStartTriggeredRef.current = false;
       }
     } catch {
       setError('No se pudo iniciar la partida. Intentá de nuevo.');
+      autoStartTriggeredRef.current = false;
     } finally {
       setStarting(false);
     }
-  }
+  }, [room.id]);
+
+  // Auto-start as soon as ALL players in the room (>= 2) have marked Ready!
+  useEffect(() => {
+    if (
+      room.status === 'lobby' &&
+      allReady &&
+      isHost &&
+      !starting &&
+      !autoStartTriggeredRef.current
+    ) {
+      autoStartTriggeredRef.current = true;
+      handleStartMatch();
+    }
+    if (!allReady) {
+      autoStartTriggeredRef.current = false;
+    }
+  }, [allReady, handleStartMatch, isHost, room.status, starting]);
 
   const handleLocalFall = useCallback(async () => {
     await fetch('/api/match/fall', {
@@ -531,7 +563,11 @@ export function RoomClient({
             </span>
             <h1 className="mt-1 text-2xl font-black text-white">{room.name}</h1>
             <p className="text-xs text-slate-400">
-              {members.length} / {room.max_players} jugadores · HIDE {room.settings?.hideSeconds ?? 12}s
+              {members.length} / {room.max_players} jugadores · Listos:{' '}
+              <strong className={allReady ? 'text-emerald-300' : 'text-amber-300'}>
+                {readyCount}/{members.length}
+              </strong>{' '}
+              · HIDE {room.settings?.hideSeconds ?? 12}s
             </p>
           </div>
 
@@ -543,11 +579,11 @@ export function RoomClient({
                 className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2.5 text-xs font-black transition-colors cursor-pointer ${
                   myMember?.is_ready
                     ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
-                    : 'border-white/15 bg-white/5 text-slate-200 hover:border-cyan-400/50'
+                    : 'border-cyan-400/50 bg-cyan-400/15 text-cyan-200 hover:bg-cyan-400/25'
                 }`}
               >
                 <Check className="h-4 w-4" />
-                {myMember?.is_ready ? 'Listo' : 'Marcar Listo'}
+                {myMember?.is_ready ? 'Listo ✓' : 'Marcar Listo'}
               </button>
             )}
 
@@ -555,7 +591,7 @@ export function RoomClient({
               <button
                 type="button"
                 onClick={handleStartMatch}
-                disabled={starting || members.length < 2}
+                disabled={starting || !allReady}
                 className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-400 px-5 py-2.5 text-xs font-black text-slate-950 shadow-[0_0_20px_rgba(0,229,255,0.35)] hover:brightness-110 disabled:opacity-50 cursor-pointer"
               >
                 {starting ? (
@@ -563,7 +599,7 @@ export function RoomClient({
                 ) : (
                   <Play className="h-4 w-4 fill-current" />
                 )}
-                INICIAR PARTIDA
+                {allReady ? 'INICIANDO...' : `ESPERANDO LISTOS (${readyCount}/${members.length})`}
               </button>
             )}
           </div>
@@ -637,19 +673,35 @@ export function RoomClient({
 
         {/* Host Settings */}
         {isHost && !room.is_ranked && (
-          <div className="rounded-xl border border-white/10 bg-[#070b18] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-300">
-              <Settings2 className="h-4 w-4 text-cyan-300" />
-              Ajustes del Host · Tiempo HIDE: {room.settings?.hideSeconds ?? 12}s
+          <div className="rounded-xl border border-white/10 bg-[#070b18] p-4 grid gap-4 sm:grid-cols-2">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-300">
+                <Settings2 className="h-4 w-4 text-cyan-300" />
+                Cupo máx.: {room.max_players} jugadores
+              </div>
+              <input
+                type="range"
+                min={Math.max(2, members.length)}
+                max={8}
+                value={room.max_players}
+                onChange={(e) => handleUpdateMaxPlayers(Number(e.target.value))}
+                className="w-28 accent-cyan-400"
+              />
             </div>
-            <input
-              type="range"
-              min={6}
-              max={20}
-              value={room.settings?.hideSeconds ?? 12}
-              onChange={(e) => handleUpdateHideSeconds(Number(e.target.value))}
-              className="w-full sm:w-44 accent-cyan-400"
-            />
+
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs font-bold text-slate-300">
+                Tiempo HIDE: {room.settings?.hideSeconds ?? 12}s
+              </span>
+              <input
+                type="range"
+                min={6}
+                max={20}
+                value={room.settings?.hideSeconds ?? 12}
+                onChange={(e) => handleUpdateHideSeconds(Number(e.target.value))}
+                className="w-28 accent-cyan-400"
+              />
+            </div>
           </div>
         )}
       </section>

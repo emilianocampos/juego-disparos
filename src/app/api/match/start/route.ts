@@ -26,6 +26,9 @@ export async function POST(request: Request) {
       .single();
 
     if (!room) return NextResponse.json({ error: 'Sala no encontrada' }, { status: 404 });
+    if (room.status !== 'lobby') {
+      return NextResponse.json({ ok: true, alreadyStarted: true });
+    }
     if (!room.is_ranked && room.host_id !== user.id) {
       return NextResponse.json(
         { error: 'Solo el host puede iniciar la partida' },
@@ -35,7 +38,7 @@ export async function POST(request: Request) {
 
     const { data: players } = await admin
       .from('room_players')
-      .select('user_id')
+      .select('user_id, is_ready')
       .eq('room_id', roomId);
 
     if (!players || players.length < 2) {
@@ -43,6 +46,26 @@ export async function POST(request: Request) {
         { error: 'Se necesitan al menos 2 jugadores para iniciar' },
         { status: 400 }
       );
+    }
+
+    if (!room.is_ranked && !players.every((p) => p.is_ready)) {
+      return NextResponse.json(
+        { error: 'Todos los jugadores en la sala deben marcar "Listo" para iniciar.' },
+        { status: 400 }
+      );
+    }
+
+    // Atomic guard so concurrent auto-start triggers don't create 2 matches
+    const { data: claimedRoom } = await admin
+      .from('rooms')
+      .update({ status: 'playing' })
+      .eq('id', roomId)
+      .eq('status', 'lobby')
+      .select('id')
+      .maybeSingle();
+
+    if (!claimedRoom) {
+      return NextResponse.json({ ok: true, alreadyStarted: true });
     }
 
     const { data: match, error: matchErr } = await admin

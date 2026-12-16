@@ -66,7 +66,7 @@ export function CreateRoomModal({ userId, username, onClose }: CreateRoomModalPr
       const { error: joinError } = await supabase.from('room_players').insert({
         room_id: room.id,
         user_id: userId,
-        is_ready: true,
+        is_ready: false,
         is_alive: true,
       });
 
