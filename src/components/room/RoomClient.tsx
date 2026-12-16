@@ -1,0 +1,592 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import {
+  ArrowLeft,
+  Check,
+  Crown,
+  Loader2,
+  Play,
+  Settings2,
+  Trophy,
+  UserMinus,
+  Wifi,
+} from 'lucide-react';
+import { createClient } from '@/lib/supabase/client';
+import { AvatarBadge } from '@/components/ui/AvatarBadge';
+import { ShareInviteButton } from '@/components/lobby/ShareInviteButton';
+import { ArenaCanvas } from '@/game/scene/ArenaCanvas';
+import { GameHUD } from '@/components/hud/GameHUD';
+import { TouchControls } from '@/components/hud/TouchControls';
+import { useGameStore, type ArenaPlayer } from '@/game/store/useGameStore';
+import type { Profile, Room } from '@/lib/supabase/types';
+import type { RoundResolution } from '@/game/math/raycast';
+
+const PLAYER_COLORS = [
+  '#00E5FF',
+  '#FF2A6D',
+  '#FACC15',
+  '#A855F7',
+  '#10B981',
+  '#F97316',
+  '#38BDF8',
+  '#EC4899',
+];
+
+export interface RoomMember {
+  user_id: string;
+  is_ready: boolean;
+  is_alive: boolean;
+  score_in_match: number;
+  profile: {
+    username: string | null;
+    avatar: string | null;
+  } | null;
+}
+
+interface RoomClientProps {
+  initialRoom: Room;
+  initialMembers: RoomMember[];
+  currentUser: Profile;
+}
+
+interface NextRoundPayload {
+  roundId: string;
+  roundNumber: number;
+  seed: number;
+  activeRadius: number;
+  spawns: Record<string, { x: number; z: number; angle: number }>;
+  showEndsAtMs: number;
+  hideEndsAtMs: number;
+}
+
+export function RoomClient({
+  initialRoom,
+  initialMembers,
+  currentUser,
+}: RoomClientProps) {
+  const router = useRouter();
+  const [room, setRoom] = useState<Room>(initialRoom);
+  const [members, setMembers] = useState<RoomMember[]>(initialMembers);
+  const [onlineIds, setOnlineIds] = useState<Set<string>>(new Set([currentUser.id]));
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const phase = useGameStore((s) => s.phase);
+  const winnerId = useGameStore((s) => s.winnerId);
+  const isTie = useGameStore((s) => s.isTie);
+  const arenaPlayers = useGameStore((s) => s.players);
+
+  const currentRoundIdRef = useRef<string | null>(null);
+  const showEndsAtRef = useRef<number>(0);
+  const hideEndsAtRef = useRef<number>(0);
+  const pendingNextRoundRef = useRef<NextRoundPayload | null>(null);
+  const resolveRequestedRef = useRef<string | null>(null);
+
+  const isHost = room.host_id === currentUser.id;
+  const myMember = members.find((m) => m.user_id === currentUser.id);
+
+  const applyRoundStart = useCallback(
+    (payload: NextRoundPayload, serverNowMs: number, memberList: RoomMember[]) => {
+      const offset = serverNowMs - Date.now();
+      useGameStore.getState().setClockOffsetMs(offset);
+
+      currentRoundIdRef.current = payload.roundId;
+      showEndsAtRef.current = payload.showEndsAtMs;
+      hideEndsAtRef.current = payload.hideEndsAtMs;
+      pendingNextRoundRef.current = null;
+      resolveRequestedRef.current = null;
+
+      const existing = useGameStore.getState().players;
+      const nextPlayers: Record<string, ArenaPlayer> = {};
+
+      memberList.forEach((m, idx) => {
+        const spawn = payload.spawns[m.user_id];
+        const prev = existing[m.user_id];
+        nextPlayers[m.user_id] = {
+          id: m.user_id,
+          username: m.profile?.username ?? 'Piloto',
+          color: prev?.color ?? PLAYER_COLORS[idx % PLAYER_COLORS.length],
+          x: spawn?.x ?? 0,
+          z: spawn?.z ?? 0,
+          angle: spawn?.angle ?? 0,
+          alive: Boolean(spawn),
+          locked: false,
+          score: m.score_in_match,
+        };
+      });
+
+      if (payload.roundNumber === 1) {
+        useGameStore.getState().initMatch({
+          mode: 'online',
+          localPlayerId: currentUser.id,
+          seed: payload.seed,
+          players: nextPlayers,
+          roundNumber: 1,
+        });
+      } else {
+        useGameStore.setState({
+          roundNumber: payload.roundNumber,
+          seed: payload.seed,
+          players: nextPlayers,
+          lastResolution: null,
+          slowMoActive: false,
+        });
+      }
+
+      const serverNow = Date.now() + offset;
+      if (serverNow < payload.showEndsAtMs) {
+        useGameStore.getState().setPhase('show', payload.showEndsAtMs);
+      } else {
+        useGameStore.getState().snapshotGhosts();
+        useGameStore.getState().setPhase('hide', payload.hideEndsAtMs);
+      }
+    },
+    [currentUser.id]
+  );
+
+  const refreshMembers = useCallback(async () => {
+    const supabase = createClient();
+    const { data } = await supabase
+      .from('room_players')
+      .select('user_id, is_ready, is_alive, score_in_match, profile:profiles(username, avatar)')
+      .eq('room_id', room.id)
+      .order('joined_at', { ascending: true });
+
+    if (data) {
+      const normalized = data.map((row) => ({
+        user_id: row.user_id,
+        is_ready: row.is_ready,
+        is_alive: row.is_alive,
+        score_in_match: row.score_in_match,
+        profile: Array.isArray(row.profile) ? row.profile[0] ?? null : row.profile,
+      })) as RoomMember[];
+      setMembers(normalized);
+      return normalized;
+    }
+    return members;
+  }, [members, room.id]);
+
+  // Realtime Presence + Broadcast + Postgres changes for room:{id}
+  useEffect(() => {
+    const supabase = createClient();
+    const channel = supabase.channel(`room:${room.id}`, {
+      config: { presence: { key: currentUser.id } },
+    });
+
+    channel
+      .on('presence', { event: 'sync' }, () => {
+        const state = channel.presenceState();
+        setOnlineIds(new Set(Object.keys(state)));
+      })
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'room_players', filter: `room_id=eq.${room.id}` },
+        () => {
+          refreshMembers();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `id=eq.${room.id}` },
+        (payload) => {
+          setRoom(payload.new as Room);
+        }
+      )
+      .on('broadcast', { event: 'match_started' }, async ({ payload }) => {
+        const latestMembers = await refreshMembers();
+        setRoom((prev) => ({ ...prev, status: 'playing' }));
+        applyRoundStart(payload as NextRoundPayload, payload.serverNowMs, latestMembers);
+      })
+      .on('broadcast', { event: 'player_locked' }, ({ payload }) => {
+        const lockedUid = payload?.userId as string | undefined;
+        if (!lockedUid) return;
+        const curr = useGameStore.getState().players;
+        if (curr[lockedUid]) {
+          useGameStore.setState({
+            players: {
+              ...curr,
+              [lockedUid]: { ...curr[lockedUid], locked: true },
+            },
+          });
+        }
+      })
+      .on('broadcast', { event: 'reveal' }, ({ payload }) => {
+        const offset = (payload.serverNowMs as number) - Date.now();
+        useGameStore.getState().setClockOffsetMs(offset);
+        useGameStore
+          .getState()
+          .applyResolution(payload.resolution as RoundResolution, payload.locks);
+        useGameStore.getState().setPhase('reveal', payload.revealEndsAtMs as number);
+
+        if (payload.matchEnded) {
+          pendingNextRoundRef.current = null;
+          setTimeout(() => {
+            useGameStore
+              .getState()
+              .setMatchEnded(payload.winnerId ?? null, Boolean(payload.isTie));
+          }, 4200);
+        } else if (payload.nextRound) {
+          pendingNextRoundRef.current = payload.nextRound as NextRoundPayload;
+        }
+      })
+      .subscribe(async (status) => {
+        if (status === 'SUBSCRIBED') {
+          await channel.track({
+            userId: currentUser.id,
+            username: currentUser.username,
+          });
+        }
+      });
+
+    // Attempt reconnect if room is already playing
+    if (room.status === 'playing') {
+      supabase.functions
+        .invoke('handle_disconnect', { body: { roomId: room.id, action: 'reconnect' } })
+        .then(({ data }) => {
+          if (data?.latestRound && !data.latestRound.resolved_at) {
+            const fs = data.latestRound.floor_state;
+            applyRoundStart(
+              {
+                roundId: data.latestRound.id,
+                roundNumber: data.latestRound.round_number,
+                seed: data.latestRound.seed,
+                activeRadius: fs.activeRadius,
+                spawns: fs.spawns,
+                showEndsAtMs: fs.showEndsAtMs,
+                hideEndsAtMs: fs.hideEndsAtMs,
+              },
+              data.serverNowMs,
+              members
+            );
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [applyRoundStart, currentUser.id, currentUser.username, members, refreshMembers, room.id, room.status]);
+
+  // Client-side phase timer synced to server clock offset
+  useEffect(() => {
+    if (room.status !== 'playing') return;
+
+    const interval = setInterval(async () => {
+      const state = useGameStore.getState();
+      const serverNow = Date.now() + state.clockOffsetMs;
+
+      if (state.phase === 'show' && serverNow >= showEndsAtRef.current) {
+        state.snapshotGhosts();
+        state.setPhase('hide', hideEndsAtRef.current);
+        return;
+      }
+
+      if (
+        state.phase === 'hide' &&
+        serverNow >= hideEndsAtRef.current &&
+        currentRoundIdRef.current &&
+        resolveRequestedRef.current !== currentRoundIdRef.current
+      ) {
+        resolveRequestedRef.current = currentRoundIdRef.current;
+        const supabase = createClient();
+        await supabase.functions.invoke('resolve_round', {
+          body: { roundId: currentRoundIdRef.current },
+        });
+        return;
+      }
+
+      if (
+        state.phase === 'reveal' &&
+        serverNow >= state.phaseEndsAtMs &&
+        pendingNextRoundRef.current
+      ) {
+        const next = pendingNextRoundRef.current;
+        pendingNextRoundRef.current = null;
+        applyRoundStart(next, serverNow, members);
+      }
+    }, 100);
+
+    return () => clearInterval(interval);
+  }, [applyRoundStart, members, room.status]);
+
+  const handleFireShot = useCallback(async () => {
+    const state = useGameStore.getState();
+    const me = state.players[state.localPlayerId];
+    if (!me || !me.alive || me.locked || state.phase !== 'hide' || !currentRoundIdRef.current) {
+      return;
+    }
+
+    state.lockLocalShot();
+    const supabase = createClient();
+    const { data } = await supabase.functions.invoke('lock_shot', {
+      body: {
+        roundId: currentRoundIdRef.current,
+        x: me.x,
+        z: me.z,
+        angle: me.angle,
+      },
+    });
+
+    if (data?.allLocked && resolveRequestedRef.current !== currentRoundIdRef.current) {
+      resolveRequestedRef.current = currentRoundIdRef.current;
+      await supabase.functions.invoke('resolve_round', {
+        body: { roundId: currentRoundIdRef.current },
+      });
+    }
+  }, []);
+
+  async function handleToggleReady() {
+    if (!myMember) return;
+    const supabase = createClient();
+    await supabase
+      .from('room_players')
+      .update({ is_ready: !myMember.is_ready })
+      .eq('room_id', room.id)
+      .eq('user_id', currentUser.id);
+  }
+
+  async function handleKick(targetUserId: string) {
+    if (!isHost || targetUserId === currentUser.id) return;
+    const supabase = createClient();
+    await supabase
+      .from('room_players')
+      .delete()
+      .eq('room_id', room.id)
+      .eq('user_id', targetUserId);
+  }
+
+  async function handleUpdateHideSeconds(hideSeconds: number) {
+    if (!isHost || room.is_ranked) return;
+    const supabase = createClient();
+    await supabase
+      .from('rooms')
+      .update({
+        settings: {
+          ...room.settings,
+          hideSeconds,
+        },
+      })
+      .eq('id', room.id);
+  }
+
+  async function handleLeaveRoom() {
+    const supabase = createClient();
+    await supabase
+      .from('room_players')
+      .delete()
+      .eq('room_id', room.id)
+      .eq('user_id', currentUser.id);
+    router.push('/lobby');
+  }
+
+  async function handleStartMatch() {
+    setStarting(true);
+    setError(null);
+    try {
+      const supabase = createClient();
+      const { data, error: fnError } = await supabase.functions.invoke('start_match', {
+        body: { roomId: room.id },
+      });
+      if (fnError || data?.error) {
+        setError(
+          data?.error ??
+            'No se pudo iniciar la partida. Asegurate de tener desplegadas las Edge Functions en Supabase.'
+        );
+      }
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  // LIVE ONLINE ARENA VIEW
+  if (room.status === 'playing' || phase !== 'waiting') {
+    return (
+      <div className="relative h-[100dvh] w-screen overflow-hidden bg-[#060a16]">
+        <ArenaCanvas onFireShot={handleFireShot} />
+        <GameHUD />
+        <TouchControls onFireShot={handleFireShot} />
+
+        {phase === 'game_end' && (
+          <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
+            <div className="w-full max-w-sm rounded-2xl border border-cyan-400/40 bg-[#0c1224] p-6 text-center shadow-2xl space-y-4">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-cyan-400/15 text-cyan-300 border border-cyan-400/30">
+                <Trophy className="h-7 w-7" />
+              </div>
+              <div>
+                <h2 className="text-2xl font-black text-white">
+                  {isTie
+                    ? '¡EMPATE TOTAL!'
+                    : winnerId === currentUser.id
+                      ? '¡GANASTE LA PARTIDA!'
+                      : `Ganó ${arenaPlayers[winnerId ?? '']?.username ?? 'Rival'}`}
+                </h2>
+                <p className="mt-1 text-xs text-slate-400">
+                  Sala {room.name} ({room.is_ranked ? 'Ranked' : 'Casual'})
+                </p>
+              </div>
+              <Link
+                href="/lobby"
+                className="flex w-full items-center justify-center rounded-xl bg-gradient-to-r from-blue-600 to-cyan-400 px-4 py-2.5 text-sm font-black text-slate-950"
+              >
+                Volver al Lobby
+              </Link>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // WAITING ROOM LOBBY VIEW
+  return (
+    <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-6 sm:py-8 safe-x safe-bottom space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={handleLeaveRoom}
+          className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-400 hover:text-rose-300 transition-colors cursor-pointer"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Salir de la sala
+        </button>
+
+        <ShareInviteButton code={room.code} roomName={room.name} />
+      </div>
+
+      <section className="rounded-2xl border border-blue-500/25 bg-[#0c1224]/90 p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <span className="inline-block rounded-md bg-blue-600/25 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-cyan-300">
+              {room.is_ranked ? 'RANKED' : room.is_public ? 'SALA PÚBLICA' : 'SALA PRIVADA'}
+            </span>
+            <h1 className="mt-1 text-2xl font-black text-white">{room.name}</h1>
+            <p className="text-xs text-slate-400">
+              {members.length} / {room.max_players} jugadores · HIDE {room.settings?.hideSeconds ?? 12}s
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            {!room.is_ranked && (
+              <button
+                type="button"
+                onClick={handleToggleReady}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2.5 text-xs font-black transition-colors cursor-pointer ${
+                  myMember?.is_ready
+                    ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                    : 'border-white/15 bg-white/5 text-slate-200 hover:border-cyan-400/50'
+                }`}
+              >
+                <Check className="h-4 w-4" />
+                {myMember?.is_ready ? 'Listo' : 'Marcar Listo'}
+              </button>
+            )}
+
+            {(isHost || room.is_ranked) && (
+              <button
+                type="button"
+                onClick={handleStartMatch}
+                disabled={starting || members.length < 2}
+                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-400 px-5 py-2.5 text-xs font-black text-slate-950 shadow-[0_0_20px_rgba(0,229,255,0.35)] hover:brightness-110 disabled:opacity-50 cursor-pointer"
+              >
+                {starting ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Play className="h-4 w-4 fill-current" />
+                )}
+                INICIAR PARTIDA
+              </button>
+            )}
+          </div>
+        </div>
+
+        {error && (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+            {error}
+          </div>
+        )}
+
+        {/* Players List with Realtime Presence */}
+        <div className="grid gap-2.5 sm:grid-cols-2">
+          {members.map((m) => {
+            const online = onlineIds.has(m.user_id);
+            const memberIsHost = m.user_id === room.host_id;
+            return (
+              <div
+                key={m.user_id}
+                className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#070b18] px-3.5 py-3"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <AvatarBadge
+                    avatar={m.profile?.avatar}
+                    username={m.profile?.username}
+                    size="sm"
+                  />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-sm font-bold text-white">
+                        {m.profile?.username ?? 'Piloto'}
+                      </span>
+                      {memberIsHost && (
+                        <Crown className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                      <Wifi
+                        className={`h-3 w-3 ${online ? 'text-emerald-400' : 'text-slate-600'}`}
+                      />
+                      <span>{online ? 'Conectado' : 'Sin señal'}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`rounded-lg px-2 py-0.5 text-[10px] font-black uppercase ${
+                      m.is_ready
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {m.is_ready ? 'Listo' : 'Esperando'}
+                  </span>
+                  {isHost && !memberIsHost && !room.is_ranked && (
+                    <button
+                      type="button"
+                      onClick={() => handleKick(m.user_id)}
+                      title="Expulsar jugador"
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/20 hover:text-rose-300 cursor-pointer"
+                    >
+                      <UserMinus className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Host Settings */}
+        {isHost && !room.is_ranked && (
+          <div className="rounded-xl border border-white/10 bg-[#070b18] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-300">
+              <Settings2 className="h-4 w-4 text-cyan-300" />
+              Ajustes del Host · Tiempo HIDE: {room.settings?.hideSeconds ?? 12}s
+            </div>
+            <input
+              type="range"
+              min={6}
+              max={20}
+              value={room.settings?.hideSeconds ?? 12}
+              onChange={(e) => handleUpdateHideSeconds(Number(e.target.value))}
+              className="w-full sm:w-44 accent-cyan-400"
+            />
+          </div>
+        )}
+      </section>
+    </main>
+  );
+}

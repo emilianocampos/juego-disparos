@@ -1,0 +1,267 @@
+'use client';
+
+import { create } from 'zustand';
+import type { RoundResolution } from '@/game/math/raycast';
+import { audioManager } from '@/game/audio/audioManager';
+
+export type GamePhase =
+  | 'waiting'
+  | 'show'
+  | 'hide'
+  | 'reveal'
+  | 'round_end'
+  | 'game_end';
+
+export interface ArenaPlayer {
+  id: string;
+  username: string;
+  color: string;
+  x: number;
+  z: number;
+  angle: number;
+  alive: boolean;
+  locked: boolean;
+  isBot?: boolean;
+  score: number;
+}
+
+export interface GhostPose {
+  x: number;
+  z: number;
+  angle: number;
+}
+
+export interface EliminationEvent {
+  id: string;
+  userId: string;
+  x: number;
+  z: number;
+  color: string;
+  seed: number;
+  createdAtMs: number;
+  cause?: 'laser' | 'fall';
+}
+
+interface GameState {
+  mode: 'practice' | 'online';
+  phase: GamePhase;
+  roundNumber: number;
+  seed: number;
+  phaseEndsAtMs: number;
+  clockOffsetMs: number;
+  localPlayerId: string;
+  players: Record<string, ArenaPlayer>;
+  ghosts: Record<string, GhostPose>;
+  eliminations: EliminationEvent[];
+  lastResolution: RoundResolution | null;
+  winnerId: string | null;
+  isTie: boolean;
+  cameraShake: number;
+  slowMoActive: boolean;
+  // Touch / keyboard input state
+  moveVector: { x: number; z: number };
+  setMoveVector: (x: number, z: number) => void;
+  setLocalAimAngle: (angle: number) => void;
+  updateLocalPosition: (x: number, z: number) => void;
+  eliminateByFall: (userId: string) => void;
+  lockLocalShot: () => void;
+  setPhase: (phase: GamePhase, phaseEndsAtMs: number) => void;
+  setClockOffsetMs: (offsetMs: number) => void;
+  setPlayers: (players: Record<string, ArenaPlayer>) => void;
+  snapshotGhosts: () => void;
+  applyResolution: (
+    resolution: RoundResolution,
+    revealedLocks: Array<{ userId: string; x: number; z: number; angle: number }>
+  ) => void;
+  triggerCameraShake: (amount: number) => void;
+  decayCameraShake: (dt: number) => void;
+  setSlowMoActive: (active: boolean) => void;
+  initMatch: (params: {
+    mode: 'practice' | 'online';
+    localPlayerId: string;
+    seed: number;
+    players: Record<string, ArenaPlayer>;
+    roundNumber?: number;
+  }) => void;
+  setMatchEnded: (winnerId: string | null, isTie: boolean) => void;
+}
+
+export const useGameStore = create<GameState>((set) => ({
+  mode: 'practice',
+  phase: 'waiting',
+  roundNumber: 1,
+  seed: 1337,
+  phaseEndsAtMs: 0,
+  clockOffsetMs: 0,
+  localPlayerId: 'local-player',
+  players: {},
+  ghosts: {},
+  eliminations: [],
+  lastResolution: null,
+  winnerId: null,
+  isTie: false,
+  cameraShake: 0,
+  slowMoActive: false,
+  moveVector: { x: 0, z: 0 },
+
+  setMoveVector: (x, z) => set({ moveVector: { x, z } }),
+
+  setLocalAimAngle: (angle) =>
+    set((state) => {
+      const me = state.players[state.localPlayerId];
+      if (!me || !me.alive || me.locked) return state;
+      return {
+        players: {
+          ...state.players,
+          [state.localPlayerId]: { ...me, angle },
+        },
+      };
+    }),
+
+  updateLocalPosition: (x, z) =>
+    set((state) => {
+      const me = state.players[state.localPlayerId];
+      if (!me || !me.alive || me.locked) return state;
+      return {
+        players: {
+          ...state.players,
+          [state.localPlayerId]: { ...me, x, z },
+        },
+      };
+    }),
+
+  eliminateByFall: (userId) =>
+    set((state) => {
+      const target = state.players[userId];
+      if (!target || !target.alive) return state;
+      audioManager.playExplosion({ x: target.x, z: target.z });
+      const now = Date.now();
+      return {
+        players: {
+          ...state.players,
+          [userId]: { ...target, alive: false },
+        },
+        eliminations: [
+          ...state.eliminations.slice(-12),
+          {
+            id: `fall-${state.roundNumber}-${userId}-${now}`,
+            userId,
+            x: target.x,
+            z: target.z,
+            color: target.color,
+            seed: state.seed + now % 997,
+            createdAtMs: now,
+            cause: 'fall',
+          },
+        ],
+        cameraShake: 0.4,
+      };
+    }),
+
+  lockLocalShot: () =>
+    set((state) => {
+      const me = state.players[state.localPlayerId];
+      if (!me || !me.alive || me.locked || state.phase !== 'hide') return state;
+      audioManager.playLockShot();
+      return {
+        players: {
+          ...state.players,
+          [state.localPlayerId]: { ...me, locked: true },
+        },
+      };
+    }),
+
+  setPhase: (phase, phaseEndsAtMs) => set({ phase, phaseEndsAtMs }),
+
+  setClockOffsetMs: (clockOffsetMs) => set({ clockOffsetMs }),
+
+  setPlayers: (players) => set({ players }),
+
+  snapshotGhosts: () =>
+    set((state) => {
+      const ghosts: Record<string, GhostPose> = {};
+      for (const p of Object.values(state.players)) {
+        if (p.alive) {
+          ghosts[p.id] = { x: p.x, z: p.z, angle: p.angle };
+        }
+      }
+      return { ghosts };
+    }),
+
+  applyResolution: (resolution, revealedLocks) =>
+    set((state) => {
+      const nextPlayers = { ...state.players };
+      for (const lock of revealedLocks) {
+        const existing = nextPlayers[lock.userId];
+        if (existing) {
+          nextPlayers[lock.userId] = {
+            ...existing,
+            x: lock.x,
+            z: lock.z,
+            angle: lock.angle,
+            locked: true,
+          };
+        }
+      }
+      const newElims: EliminationEvent[] = [];
+      const now = Date.now();
+      for (const elimId of resolution.eliminatedIds) {
+        if (nextPlayers[elimId]) {
+          const victim = nextPlayers[elimId];
+          nextPlayers[elimId] = {
+            ...victim,
+            alive: false,
+          };
+          newElims.push({
+            id: `${state.roundNumber}-${elimId}-${now}`,
+            userId: elimId,
+            x: victim.x,
+            z: victim.z,
+            color: victim.color,
+            seed: state.seed + newElims.length * 97 + state.roundNumber * 31,
+            createdAtMs: now,
+          });
+        }
+      }
+      return {
+        players: nextPlayers,
+        eliminations: [...state.eliminations.slice(-12), ...newElims],
+        lastResolution: resolution,
+        cameraShake: resolution.eliminatedIds.length > 0 ? 0.85 : 0.15,
+        slowMoActive: resolution.eliminatedIds.length > 0,
+      };
+    }),
+
+  triggerCameraShake: (amount) =>
+    set((s) => ({ cameraShake: Math.max(s.cameraShake, amount) })),
+
+  decayCameraShake: (dt) =>
+    set((s) => ({ cameraShake: Math.max(0, s.cameraShake - dt * 1.8) })),
+
+  setSlowMoActive: (slowMoActive) => set({ slowMoActive }),
+
+  initMatch: ({ mode, localPlayerId, seed, players, roundNumber = 1 }) =>
+    set({
+      mode,
+      localPlayerId,
+      seed,
+      players,
+      roundNumber,
+      ghosts: {},
+      eliminations: [],
+      lastResolution: null,
+      winnerId: null,
+      isTie: false,
+      cameraShake: 0,
+      slowMoActive: false,
+      phase: 'waiting',
+    }),
+
+  setMatchEnded: (winnerId, isTie) =>
+    set({
+      phase: 'game_end',
+      winnerId,
+      isTie,
+      slowMoActive: false,
+    }),
+}));

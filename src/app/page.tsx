@@ -1,69 +1,78 @@
-import Image from "next/image";
+import { redirect } from 'next/navigation';
+import { Shield, Crosshair, Layers, Trophy } from 'lucide-react';
+import { createClient } from '@/lib/supabase/server';
+import { AuthForm } from '@/components/auth/AuthForm';
+import { t } from '@/lib/i18n';
 
-export default function Home() {
+export default async function HomePage() {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (user) {
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('username')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    if (!profile?.username) {
+      redirect('/auth/onboarding');
+    }
+    redirect('/lobby');
+  }
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
+    <main className="flex flex-1 flex-col items-center justify-center bg-octagon-grid px-4 py-10 safe-top safe-bottom">
+      <div className="mx-auto grid w-full max-w-5xl items-center gap-10 lg:grid-cols-2">
+        <section className="space-y-6 text-center lg:text-left">
+          <div className="inline-flex items-center gap-2 rounded-full border border-cyan-400/30 bg-cyan-400/10 px-3.5 py-1 text-xs font-bold tracking-wider text-cyan-300">
+            <Shield className="h-3.5 w-3.5" />
+            ARENA OCTOGONAL 3D · MULTIJUGADOR
+          </div>
+
+          <h1 className="text-4xl sm:text-5xl lg:text-6xl font-black tracking-tight text-white leading-[1.05]">
+            OCTAGON{' '}
+            <span className="bg-gradient-to-r from-blue-400 via-cyan-300 to-rose-400 bg-clip-text text-transparent">
+              LASER
+            </span>
           </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+
+          <p className="mx-auto max-w-lg text-sm sm:text-base text-slate-300 lg:mx-0">
+            {t.brand.tagline} Memorizá a tus rivales en 4 segundos, movete a ciegas,
+            bloqueá tu disparo y sobreviví mientras el piso se derrumba bajo tus pies.
           </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+            <div className="rounded-xl border border-white/10 bg-[#0c1224]/70 p-3.5 text-left">
+              <Crosshair className="h-5 w-5 text-cyan-400 mb-2" />
+              <p className="text-xs font-bold text-white">Show → Hide → Reveal</p>
+              <p className="mt-0.5 text-[11px] text-slate-400">
+                Disparo a ciegas con servidor autoritativo anti-trampa.
+              </p>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-[#0c1224]/70 p-3.5 text-left">
+              <Layers className="h-5 w-5 text-blue-400 mb-2" />
+              <p className="text-xs font-bold text-white">Piso Colapsable 3D</p>
+              <p className="mt-0.5 text-[11px] text-slate-400">
+                Anillos octogonales que caen con físicas reales cada ronda.
+              </p>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-[#0c1224]/70 p-3.5 text-left">
+              <Trophy className="h-5 w-5 text-rose-400 mb-2" />
+              <p className="text-xs font-bold text-white">Modo Ranked</p>
+              <p className="mt-0.5 text-[11px] text-slate-400">
+                De Madera a Diamante Rojo (Top 50 élite).
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section className="flex justify-center lg:justify-end">
+          <AuthForm />
+        </section>
+      </div>
+    </main>
   );
 }
