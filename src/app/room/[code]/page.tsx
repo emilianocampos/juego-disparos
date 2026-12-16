@@ -1,7 +1,7 @@
 import { notFound, redirect } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
-import { getAdminClient } from '@/lib/supabase/admin';
+import { broadcastEvent, getAdminClient } from '@/lib/supabase/admin';
 import { AppHeader } from '@/components/ui/AppHeader';
 import { RoomClient, type RoomMember } from '@/components/room/RoomClient';
 import type { Profile, Room } from '@/lib/supabase/types';
@@ -114,6 +114,12 @@ export default async function RoomPage({
     score_in_match: row.score_in_match,
     profile: Array.isArray(row.profile) ? row.profile[0] ?? null : row.profile,
   })) as RoomMember[];
+
+  if (!existingMembership && room.status === 'lobby') {
+    await broadcastEvent(`room:${room.id}`, 'members_updated', {
+      members: initialMembers,
+    });
+  }
 
   return (
     <div className="flex flex-1 flex-col bg-octagon-grid">

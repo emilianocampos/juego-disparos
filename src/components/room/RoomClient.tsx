@@ -93,7 +93,12 @@ export function RoomClient({
   const [members, setMembers] = useState<RoomMember[]>(initialMembers);
   const [onlineIds, setOnlineIds] = useState<Set<string>>(new Set([currentUser.id]));
   const [starting, setStarting] = useState(false);
+  const [togglingReady, setTogglingReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const membersRef = useRef<RoomMember[]>(initialMembers);
+  useEffect(() => {
+    membersRef.current = members;
+  }, [members]);
 
   const phase = useGameStore((s) => s.phase);
   const winnerId = useGameStore((s) => s.winnerId);
@@ -194,28 +199,28 @@ export function RoomClient({
   );
 
   const refreshMembers = useCallback(async () => {
-    const supabase = createClient();
-    const { data } = await supabase
-      .from('room_players')
-      .select('user_id, is_ready, is_alive, score_in_match, profile:profiles(username, avatar)')
-      .eq('room_id', room.id)
-      .order('joined_at', { ascending: true });
-
-    if (data) {
-      const normalized = data.map((row) => ({
-        user_id: row.user_id,
-        is_ready: row.is_ready,
-        is_alive: row.is_alive,
-        score_in_match: row.score_in_match,
-        profile: Array.isArray(row.profile) ? row.profile[0] ?? null : row.profile,
-      })) as RoomMember[];
-      setMembers(normalized);
-      return normalized;
+    const res = await fetch('/api/room/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomId: room.id, action: 'sync' }),
+    });
+    const data = await res.json().catch(() => null);
+    if (data?.closed) {
+      router.replace('/lobby');
+      return [];
     }
-    return members;
-  }, [members, room.id]);
+    if (data?.room) {
+      setRoom(data.room as Room);
+    }
+    if (Array.isArray(data?.members)) {
+      setMembers(data.members as RoomMember[]);
+      membersRef.current = data.members as RoomMember[];
+      return data.members as RoomMember[];
+    }
+    return membersRef.current;
+  }, [room.id, router]);
 
-  // Realtime Presence + Broadcast + Postgres changes for room:{id}
+  // Realtime Presence + Broadcast for room:{id} (stable channel, never tears down on member state changes)
   useEffect(() => {
     const supabase = createClient();
     const channel = supabase.channel(`room:${room.id}`, {
@@ -227,20 +232,23 @@ export function RoomClient({
         const state = channel.presenceState();
         setOnlineIds(new Set(Object.keys(state)));
       })
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'room_players', filter: `room_id=eq.${room.id}` },
-        () => {
-          refreshMembers();
+      .on('broadcast', { event: 'members_updated' }, ({ payload }) => {
+        if (payload?.kickedUserId === currentUser.id) {
+          router.replace('/lobby');
+          return;
         }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `id=eq.${room.id}` },
-        (payload) => {
-          setRoom(payload.new as Room);
+        if (Array.isArray(payload?.members)) {
+          setMembers(payload.members as RoomMember[]);
         }
-      )
+      })
+      .on('broadcast', { event: 'room_updated' }, ({ payload }) => {
+        if (payload?.room) {
+          setRoom(payload.room as Room);
+        }
+      })
+      .on('broadcast', { event: 'room_closed' }, () => {
+        router.replace('/lobby');
+      })
       .on('broadcast', { event: 'match_started' }, async ({ payload }) => {
         const latestMembers = await refreshMembers();
         setRoom((prev) => ({ ...prev, status: 'playing' }));
@@ -301,6 +309,8 @@ export function RoomClient({
             userId: currentUser.id,
             username: currentUser.username,
           });
+          // Sync latest member list right on join so existing players & newcomers are in sync
+          refreshMembers();
         }
       });
 
@@ -324,7 +334,7 @@ export function RoomClient({
                 hideEndsAtMs: fs.hideEndsAtMs,
               },
               data.serverNowMs,
-              members
+              membersRef.current
             );
           }
         })
@@ -334,7 +344,16 @@ export function RoomClient({
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [applyRoundStart, currentUser.id, currentUser.username, members, refreshMembers, room.id, room.status]);
+  }, [applyRoundStart, currentUser.id, currentUser.username, refreshMembers, room.id, room.status, router]);
+
+  // Lightweight fallback sync every 3s while in waiting room
+  useEffect(() => {
+    if (room.status !== 'lobby') return;
+    const poll = setInterval(() => {
+      refreshMembers();
+    }, 3000);
+    return () => clearInterval(poll);
+  }, [refreshMembers, room.status]);
 
   // Client-side phase timer synced to server clock offset
   useEffect(() => {
@@ -401,57 +420,91 @@ export function RoomClient({
   }, []);
 
   async function handleToggleReady() {
-    if (!myMember) return;
-    const supabase = createClient();
-    await supabase
-      .from('room_players')
-      .update({ is_ready: !myMember.is_ready })
-      .eq('room_id', room.id)
-      .eq('user_id', currentUser.id);
+    if (!myMember || togglingReady) return;
+    const nextReady = !myMember.is_ready;
+    setTogglingReady(true);
+    // Optimistic UI update so click feels instant
+    setMembers((prev) =>
+      prev.map((m) => (m.user_id === currentUser.id ? { ...m, is_ready: nextReady } : m))
+    );
+    try {
+      const res = await fetch('/api/room/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomId: room.id,
+          action: 'toggle_ready',
+          isReady: nextReady,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (Array.isArray(data?.members)) {
+        setMembers(data.members as RoomMember[]);
+      }
+    } finally {
+      setTogglingReady(false);
+    }
   }
 
   async function handleKick(targetUserId: string) {
     if (!isHost || targetUserId === currentUser.id) return;
-    const supabase = createClient();
-    await supabase
-      .from('room_players')
-      .delete()
-      .eq('room_id', room.id)
-      .eq('user_id', targetUserId);
+    const res = await fetch('/api/room/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        roomId: room.id,
+        action: 'kick',
+        targetUserId,
+      }),
+    });
+    const data = await res.json().catch(() => null);
+    if (Array.isArray(data?.members)) {
+      setMembers(data.members as RoomMember[]);
+    }
   }
 
   async function handleUpdateHideSeconds(hideSeconds: number) {
     if (!isHost || room.is_ranked) return;
-    const supabase = createClient();
-    await supabase
-      .from('rooms')
-      .update({
-        settings: {
-          ...room.settings,
-          hideSeconds,
-        },
-      })
-      .eq('id', room.id);
+    setRoom((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, hideSeconds },
+    }));
+    await fetch('/api/room/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        roomId: room.id,
+        action: 'settings',
+        hideSeconds,
+      }),
+    });
   }
 
   async function handleUpdateMaxPlayers(maxPlayers: number) {
     if (!isHost || room.is_ranked) return;
     const clamped = Math.max(Math.max(2, members.length), Math.min(8, maxPlayers));
-    const supabase = createClient();
-    await supabase
-      .from('rooms')
-      .update({ max_players: clamped })
-      .eq('id', room.id);
+    setRoom((prev) => ({ ...prev, max_players: clamped }));
+    await fetch('/api/room/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        roomId: room.id,
+        action: 'settings',
+        maxPlayers: clamped,
+      }),
+    });
   }
 
   async function handleLeaveRoom() {
-    const supabase = createClient();
-    await supabase
-      .from('room_players')
-      .delete()
-      .eq('room_id', room.id)
-      .eq('user_id', currentUser.id);
-    router.push('/lobby');
+    await fetch('/api/room/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        roomId: room.id,
+        action: 'leave',
+      }),
+    }).catch(() => {});
+    router.replace('/lobby');
   }
 
   const handleStartMatch = useCallback(async () => {
