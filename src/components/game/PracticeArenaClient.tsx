@@ -47,9 +47,9 @@ export function PracticeArenaClient({ username }: { username: string }) {
     ) => {
       const aliveList = Object.values(currentPlayers).filter((p) => p.alive);
       const activeR = getActiveRadiusForRound(roundNumber);
-      const roundSeed = useGameStore.getState().seed + roundNumber * 131;
+      const roundSeed = Math.floor(Math.random() * 1_000_000_000);
       const spawns = generateSpawnPositions(aliveList.length, activeR, roundSeed);
-      const powerUps = generateRoundPowerUps(roundNumber, activeR, roundSeed);
+      const powerUps = generateRoundPowerUps(roundNumber, activeR, roundSeed ^ 0x5a3c91);
 
       const updated: Record<string, ArenaPlayer> = { ...currentPlayers };
       aliveList.forEach((p, idx) => {

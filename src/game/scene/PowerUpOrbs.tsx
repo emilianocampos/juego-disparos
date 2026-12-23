@@ -32,17 +32,27 @@ function FloatingOrb({
   const floorRingRef = useRef<THREE.Mesh>(null);
   const meta = POWERUP_CATALOG[item.type];
 
+  const spawnProgressRef = useRef(0);
+
   useFrame((state, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
     const t = state.clock.elapsedTime + index * 1.35;
+
+    if (phase === 'hide' || phase === 'reveal') {
+      spawnProgressRef.current = Math.min(1, spawnProgressRef.current + dt * 4.2);
+    } else {
+      spawnProgressRef.current = 0;
+    }
+
+    const popScale = spawnProgressRef.current;
 
     if (floatGroupRef.current) {
       const bobY = 1.05 + Math.sin(t * 2.8) * 0.24;
       floatGroupRef.current.position.y = isCollected ? bobY + 0.45 : bobY;
       floatGroupRef.current.rotation.y += dt * (isCollected ? 7.5 : 1.9);
       floatGroupRef.current.rotation.z = Math.sin(t * 1.7) * 0.18;
-      const pulse = isCollected ? 1.45 : 1 + Math.sin(t * 4.2) * 0.08;
-      floatGroupRef.current.scale.setScalar(pulse);
+      const pulse = (isCollected ? 1.45 : 1 + Math.sin(t * 4.2) * 0.08) * popScale;
+      floatGroupRef.current.scale.setScalar(Math.max(0.001, pulse));
     }
 
     if (outerRingRef.current) {
@@ -51,12 +61,13 @@ function FloatingOrb({
     }
 
     if (floorRingRef.current) {
-      const s = 1 + Math.sin(t * 3.8) * 0.08;
-      floorRingRef.current.scale.set(s, s, 1);
+      const s = (1 + Math.sin(t * 3.8) * 0.08) * popScale;
+      floorRingRef.current.scale.set(Math.max(0.001, s), Math.max(0.001, s), 1);
     }
   });
 
-  if (phase === 'waiting' || phase === 'game_end') return null;
+  // Power-ups stay completely hidden during SHOW and only appear in the shooting phase (HIDE -> REVEAL)
+  if (phase !== 'hide' && phase !== 'reveal') return null;
 
   return (
     <group position={[item.x, 0, item.z]}>

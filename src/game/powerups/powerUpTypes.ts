@@ -1,5 +1,5 @@
 import { createPrng, seededRange } from '@/game/math/prng';
-import { clampPointToOctagon } from '@/game/math/raycast';
+import { clampPointToOctagon, isPointInsideOctagon } from '@/game/math/raycast';
 
 export type PowerUpType =
   | 'shield'
@@ -109,17 +109,18 @@ export function generateRoundPowerUps(
     let bestX = 0;
     let bestZ = 0;
 
-    // Pick a random point inside the active octagon well separated from other orbs
-    for (let attempt = 0; attempt < 12; attempt++) {
-      const theta = seededRange(rng, 0, Math.PI * 2);
-      // Place between 18% and 76% of activeRadius (players spawn at ~62%)
-      const distFrac = attempt % 2 === 0 ? seededRange(rng, 0.2, 0.5) : seededRange(rng, 0.45, 0.76);
-      const rawX = Math.cos(theta) * activeRadius * distFrac;
-      const rawZ = Math.sin(theta) * activeRadius * distFrac;
-      const clamped = clampPointToOctagon(rawX, rawZ, activeRadius, 2.2);
+    // Pick a genuinely uniform random 2D position anywhere inside the active octagon
+    const safeR = Math.max(2.5, activeRadius - 2.6);
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const rx = seededRange(rng, -safeR, safeR);
+      const rz = seededRange(rng, -safeR, safeR);
+      if (!isPointInsideOctagon(rx, rz, safeR)) continue;
 
+      const clamped = clampPointToOctagon(rx, rz, activeRadius, 2.4);
       const tooClose = result.some(
-        (other) => Math.hypot(other.x - clamped.x, other.z - clamped.z) < Math.max(3.5, activeRadius * 0.24)
+        (other) =>
+          Math.hypot(other.x - clamped.x, other.z - clamped.z) <
+          Math.max(4.5, activeRadius * 0.25)
       );
       bestX = clamped.x;
       bestZ = clamped.z;
