@@ -50,7 +50,7 @@ export function stepBotDuringHide(
   elapsedHide: number,
   activeRadius: number,
   speed: number,
-  powerUpTargets: Array<{ x: number; z: number }> = []
+  _powerUpTargets: Array<{ x: number; z: number }> = []
 ): BotSnapshot {
   if (!bot.alive || bot.locked) return bot;
 
@@ -71,25 +71,15 @@ export function stepBotDuringHide(
     z = next.z;
   }
 
-  // Bots occasionally (~28% based on deterministic offset sign) target a nearby floating power-up orb!
-  const wantsPowerUp = powerUpTargets.length > 0 && bot.aimErrorOffset > 0.055;
-  if (wantsPowerUp) {
-    const sortedOrbs = [...powerUpTargets].sort(
+  // Power-ups are hidden during HIDE, so bots aim fairly at last-seen ghost rivals just like human players
+  const rivals = ghostTargets.filter((g) => g.id !== bot.id);
+  if (rivals.length > 0) {
+    rivals.sort(
       (a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z)
     );
-    const orb = sortedOrbs[0];
-    angle = Math.atan2(orb.z - z, orb.x - x) + bot.aimErrorOffset * 0.25;
-  } else {
-    // Aim at closest last-seen ghost rival + slight human-like prediction offset
-    const rivals = ghostTargets.filter((g) => g.id !== bot.id);
-    if (rivals.length > 0) {
-      rivals.sort(
-        (a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z)
-      );
-      const chosen = rivals[0];
-      const desired = Math.atan2(chosen.z - z, chosen.x - x) + bot.aimErrorOffset;
-      angle = desired;
-    }
+    const chosen = rivals[0];
+    const desired = Math.atan2(chosen.z - z, chosen.x - x) + bot.aimErrorOffset;
+    angle = desired;
   }
 
   const shouldLock = elapsedHide >= bot.lockDelaySeconds;

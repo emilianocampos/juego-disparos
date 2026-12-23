@@ -305,6 +305,9 @@ export function RoomClient({
       .on('broadcast', { event: 'reveal' }, ({ payload }) => {
         const offset = (payload.serverNowMs as number) - Date.now();
         useGameStore.getState().setClockOffsetMs(offset);
+        if (Array.isArray(payload.powerUps)) {
+          useGameStore.getState().setPowerUps(payload.powerUps as ArenaPowerUp[]);
+        }
         useGameStore
           .getState()
           .applyResolution(payload.resolution as RoundResolution, payload.locks);
@@ -367,7 +370,6 @@ export function RoomClient({
                 seed: data.latestRound.seed,
                 activeRadius: fs.activeRadius,
                 spawns: fs.spawns,
-                powerUps: fs.powerUps,
                 playerBuffs: fs.playerBuffs,
                 showEndsAtMs: fs.showEndsAtMs,
                 hideEndsAtMs: fs.hideEndsAtMs,

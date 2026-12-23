@@ -38,8 +38,8 @@ function FloatingOrb({
     const dt = Math.min(rawDelta, 0.05);
     const t = state.clock.elapsedTime + index * 1.35;
 
-    if (phase === 'hide' || phase === 'reveal') {
-      spawnProgressRef.current = Math.min(1, spawnProgressRef.current + dt * 4.2);
+    if (phase === 'reveal') {
+      spawnProgressRef.current = Math.min(1, spawnProgressRef.current + dt * 5.2);
     } else {
       spawnProgressRef.current = 0;
     }
@@ -66,8 +66,8 @@ function FloatingOrb({
     }
   });
 
-  // Power-ups stay completely hidden during SHOW and only appear in the shooting phase (HIDE -> REVEAL)
-  if (phase !== 'hide' && phase !== 'reveal') return null;
+  // Power-ups remain 100% hidden during SHOW and HIDE, and ONLY reveal when lasers fire (REVEAL)!
+  if (phase !== 'reveal') return null;
 
   return (
     <group position={[item.x, 0, item.z]}>

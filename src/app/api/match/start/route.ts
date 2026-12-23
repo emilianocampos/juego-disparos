@@ -134,6 +134,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Error creando ronda inicial' }, { status: 500 });
     }
 
+    // Anti-cheat: do NOT broadcast hidden powerUps until REVEAL!
     await broadcastEvent(`room:${roomId}`, 'match_started', {
       serverNowMs,
       matchId: match.id,
@@ -142,7 +143,6 @@ export async function POST(request: Request) {
       seed,
       activeRadius,
       spawns,
-      powerUps,
       playerBuffs,
       showEndsAtMs,
       hideEndsAtMs,

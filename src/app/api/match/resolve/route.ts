@@ -165,6 +165,7 @@ export async function POST(request: Request) {
         roundId,
         roundNumber: round.round_number,
         locks: allLocks,
+        powerUps: roundPowerUps,
         resolution,
         revealEndsAtMs,
         matchEnded: true,
@@ -242,11 +243,13 @@ export async function POST(request: Request) {
       .select('id')
       .single();
 
+    // Reveal this round's hidden powerUps now that lasers fire; keep nextRound's powerUps secret on server!
     await broadcastEvent(`room:${roomId}`, 'reveal', {
       serverNowMs,
       roundId,
       roundNumber: round.round_number,
       locks: allLocks,
+      powerUps: roundPowerUps,
       resolution,
       revealEndsAtMs,
       matchEnded: false,
@@ -256,7 +259,6 @@ export async function POST(request: Request) {
         seed: nextSeed,
         activeRadius: nextActiveRadius,
         spawns: nextSpawns,
-        powerUps: nextPowerUps,
         playerBuffs: nextPlayerBuffs,
         showEndsAtMs: nextShowEndsAtMs,
         hideEndsAtMs: nextHideEndsAtMs,
