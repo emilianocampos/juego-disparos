@@ -115,7 +115,7 @@ export function rayCircleIntersection(
   angle: number,
   target: Vec2,
   radius: number,
-  maxRange = 115
+  maxRange = 78
 ): RayHitResult {
   const dx = Math.cos(angle);
   const dz = Math.sin(angle);
@@ -262,11 +262,11 @@ function buildShooterRaySegments(
 export function resolveRoundHits(
   locks: PlayerLockInput[],
   hitboxRadius: number,
-  maxRange = 115,
+  maxRange = 78,
   options?: ResolveRoundOptions
 ): RoundResolution {
   const powerUps = options?.powerUps ?? [];
-  const arenaOuterRadius = options?.arenaOuterRadius ?? 32;
+  const arenaOuterRadius = options?.arenaOuterRadius ?? 21;
 
   const eliminatedSet = new Set<string>();
   const shieldBrokenSet = new Set<string>();

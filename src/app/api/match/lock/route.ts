@@ -60,7 +60,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'No estás vivo en esta partida' }, { status: 403 });
     }
 
-    const activeRadius = Number(round.floor_state?.activeRadius ?? 32);
+    const activeRadius = Number(round.floor_state?.activeRadius ?? 21);
     if (!isPointInsideOctagon(x, z, activeRadius + 0.25)) {
       return NextResponse.json({ error: 'Posición fuera del piso activo' }, { status: 400 });
     }
@@ -69,7 +69,7 @@ export async function POST(request: Request) {
     if (spawn) {
       const movedDist = Math.hypot(x - spawn.x, z - spawn.z);
       // Account for Overcharge (+45% movement speed) buff + latency margin
-      if (movedDist > 9.4 * 1.5 * 18) {
+      if (movedDist > 6.5 * 1.5 * 18) {
         return NextResponse.json(
           { error: 'Movimiento fuera de rango plausible' },
           { status: 400 }

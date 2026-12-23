@@ -77,8 +77,8 @@ export function CameraRig() {
         );
         targetLook.set(latestElim.x, 0.85, latestElim.z);
       } else {
-        const orbitR = 35 * zoomScale + 7;
-        const orbitY = 30 * zoomScale + 6;
+        const orbitR = 25 * zoomScale + 5.5;
+        const orbitY = 22 * zoomScale + 4.8;
         targetPos.set(
           Math.sin(revealAngleRef.current) * orbitR,
           orbitY,
@@ -89,15 +89,15 @@ export function CameraRig() {
     } else {
       revealAngleRef.current = 0;
       const me = state.players[state.localPlayerId];
-      const focusX = me && me.alive ? me.x * 0.42 : 0;
-      const focusZ = me && me.alive ? me.z * 0.42 : 0;
+      const focusX = me && me.alive ? me.x * 0.34 : 0;
+      const focusZ = me && me.alive ? me.z * 0.34 : 0;
 
       targetPos.set(
         focusX,
-        37 * zoomScale + 7,
-        focusZ + 32 * zoomScale + 6
+        27 * zoomScale + 5.5,
+        focusZ + 24 * zoomScale + 4.8
       );
-      targetLook.set(focusX * 0.75, 0, focusZ * 0.75);
+      targetLook.set(focusX * 0.68, 0, focusZ * 0.68);
     }
 
     camera.position.lerp(targetPos, 1 - Math.exp(-lerpSpeed * rawDelta));

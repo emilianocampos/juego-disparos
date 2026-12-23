@@ -16,7 +16,7 @@ export function EnvironmentSky({
     <>
       {/* Brighter stadium arena twilight backdrop */}
       <color attach="background" args={['#142038']} />
-      <fog attach="fog" args={['#142038', 105, 270]} />
+      <fog attach="fog" args={['#142038', 75, 195]} />
 
       {/* Strong even stadium fill lighting */}
       <ambientLight intensity={isMobile ? 1.45 : 1.18} color="#f1f5f9" />
@@ -24,24 +24,24 @@ export function EnvironmentSky({
 
       {/* Main overhead arena spotlight */}
       <directionalLight
-        position={[24, 56, 28]}
+        position={[18, 42, 22]}
         intensity={2.6}
         color="#ffffff"
         castShadow={quality !== 'low'}
         shadow-mapSize-width={shadowSize}
         shadow-mapSize-height={shadowSize}
         shadow-camera-near={2}
-        shadow-camera-far={175}
-        shadow-camera-left={-46}
-        shadow-camera-right={46}
-        shadow-camera-top={46}
-        shadow-camera-bottom={-46}
+        shadow-camera-far={125}
+        shadow-camera-left={-32}
+        shadow-camera-right={32}
+        shadow-camera-top={32}
+        shadow-camera-bottom={-32}
         shadow-bias={-0.0005}
       />
 
       {/* Secondary stadium fill light from opposite angle */}
       <directionalLight
-        position={[-28, 36, -26]}
+        position={[-22, 28, -20]}
         intensity={1.35}
         color="#dbeafe"
       />
@@ -49,9 +49,9 @@ export function EnvironmentSky({
       {/* Arena perimeter stadium lights (desktop high quality only to save mobile fragment shader cost) */}
       {showPerimeterPointLights && (
         <>
-          <pointLight position={[-38, 20, -30]} intensity={130} distance={125} color="#60a5fa" />
-          <pointLight position={[38, 20, -30]} intensity={130} distance={125} color="#38bdf8" />
-          <pointLight position={[0, 26, 36]} intensity={115} distance={120} color="#f8fafc" />
+          <pointLight position={[-26, 16, -20]} intensity={95} distance={90} color="#60a5fa" />
+          <pointLight position={[26, 16, -20]} intensity={95} distance={90} color="#38bdf8" />
+          <pointLight position={[0, 22, 25]} intensity={85} distance={85} color="#f8fafc" />
         </>
       )}
     </>

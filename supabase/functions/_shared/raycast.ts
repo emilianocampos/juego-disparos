@@ -5,7 +5,7 @@ export interface PlayerLockInput {
   angle: number;
 }
 
-export const ARENA_OUTER_RADIUS = 32;
+export const ARENA_OUTER_RADIUS = 21;
 export const ARENA_RINGS = 5;
 export const OCTAGON_ROTATION_OFFSET = Math.PI / 8;
 
@@ -54,7 +54,7 @@ export function generateSpawnPositions(
 export function resolveRoundHits(
   locks: PlayerLockInput[],
   hitboxRadius = 0.65,
-  maxRange = 115
+  maxRange = 78
 ) {
   const eliminatedSet = new Set<string>();
   const killsByShooter: Record<string, string[]> = {};

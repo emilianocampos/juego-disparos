@@ -110,17 +110,17 @@ export function generateRoundPowerUps(
     let bestZ = 0;
 
     // Pick a genuinely uniform random 2D position anywhere inside the active octagon
-    const safeR = Math.max(2.5, activeRadius - 2.6);
+    const safeR = Math.max(1.6, activeRadius - 1.6);
     for (let attempt = 0; attempt < 24; attempt++) {
       const rx = seededRange(rng, -safeR, safeR);
       const rz = seededRange(rng, -safeR, safeR);
       if (!isPointInsideOctagon(rx, rz, safeR)) continue;
 
-      const clamped = clampPointToOctagon(rx, rz, activeRadius, 2.4);
+      const clamped = clampPointToOctagon(rx, rz, activeRadius, 1.5);
       const tooClose = result.some(
         (other) =>
           Math.hypot(other.x - clamped.x, other.z - clamped.z) <
-          Math.max(4.5, activeRadius * 0.25)
+          Math.max(3.2, activeRadius * 0.25)
       );
       bestX = clamped.x;
       bestZ = clamped.z;
