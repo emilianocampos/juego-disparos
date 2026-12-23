@@ -2,8 +2,8 @@
 
 import { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { Html } from '@react-three/drei';
 import * as THREE from 'three';
+import { WorldBadgeSprite } from '@/game/scene/WorldBadgeSprite';
 import {
   POWERUP_CATALOG,
   type ArenaPowerUp,
@@ -182,18 +182,13 @@ function FloatingOrb({
       </group>
 
       {/* Floating Holo Label ("Disparale para obtenerlo") */}
-      <Html position={[0, 2.05, 0]} center distanceFactor={24} style={{ pointerEvents: 'none' }}>
-        <div
-          className="whitespace-nowrap rounded-lg border px-2 py-0.5 text-[10px] font-black tracking-wider shadow-lg"
-          style={{
-            borderColor: meta.color,
-            backgroundColor: isCollected ? 'rgba(16, 185, 129, 0.92)' : 'rgba(6, 11, 25, 0.86)',
-            color: '#ffffff',
-          }}
-        >
-          {meta.icon} {isCollected ? `¡${meta.shortLabel} ACTIVADO!` : meta.shortLabel}
-        </div>
-      </Html>
+      <WorldBadgeSprite
+        position={[0, 2.05, 0]}
+        text={`${meta.icon} ${isCollected ? `¡${meta.shortLabel} ACTIVADO!` : meta.shortLabel}`}
+        borderColor={meta.color}
+        bgColor={isCollected ? 'rgba(16, 185, 129, 0.94)' : 'rgba(6, 11, 25, 0.88)'}
+        scale={1.0}
+      />
     </group>
   );
 }

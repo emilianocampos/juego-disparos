@@ -100,6 +100,7 @@ function AdaptivePerformanceMonitor({
 
 function LocalMovementController({ onPlayerFall }: { onPlayerFall?: () => void }) {
   const keysRef = useRef<Set<string>>(new Set());
+  const fallTriggeredRoundRef = useRef<number>(-1);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -149,11 +150,15 @@ function LocalMovementController({ onPlayerFall }: { onPlayerFall?: () => void }
       state.updateLocalPosition(next.x, next.z);
 
       // Check if player stepped off the intact floor into the abyss (only possible once outer rings start dropping on Round 2+)!
-      if (state.roundNumber > 1) {
+      if (state.roundNumber > 1 && fallTriggeredRoundRef.current !== state.roundNumber) {
         const activeR = getActiveRadiusForRound(state.roundNumber);
         if (!isPointInsideOctagon(next.x, next.z, activeR + 0.05)) {
-          state.eliminateByFall(state.localPlayerId);
-          onPlayerFall?.();
+          fallTriggeredRoundRef.current = state.roundNumber;
+          const uid = state.localPlayerId;
+          queueMicrotask(() => {
+            useGameStore.getState().eliminateByFall(uid);
+            onPlayerFall?.();
+          });
           return;
         }
       }

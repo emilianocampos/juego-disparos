@@ -2,9 +2,9 @@
 
 import { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { Html } from '@react-three/drei';
 import * as THREE from 'three';
 import { LaserBeam } from '@/game/scene/LaserBeam';
+import { WorldBadgeSprite } from '@/game/scene/WorldBadgeSprite';
 import { GAME_CONSTANTS } from '@/game/constants';
 import {
   computeOctagonRayBounce,
@@ -286,11 +286,13 @@ export function PlayerAvatar({
 
           {/* Shield broken alert during REVEAL */}
           {phase === 'reveal' && shieldWasBroken && (
-            <Html position={[0, 2.55, 0]} center style={{ pointerEvents: 'none' }}>
-              <div className="animate-bounce whitespace-nowrap rounded-lg border border-cyan-300 bg-sky-600/95 px-2.5 py-0.5 text-[11px] font-black tracking-wider text-white shadow-[0_0_20px_rgba(56,189,248,0.85)]">
-                🛡️ ¡ESCUDO SALVÓ SU VIDA!
-              </div>
-            </Html>
+            <WorldBadgeSprite
+              position={[0, 2.55, 0]}
+              text="🛡️ ¡ESCUDO SALVÓ SU VIDA!"
+              bgColor="rgba(2, 132, 199, 0.94)"
+              borderColor="#67e8f9"
+              scale={1.08}
+            />
           )}
 
           {/* Laser beam(s) originating from pistol muzzle */}
@@ -338,16 +340,17 @@ export function PlayerAvatar({
           )}
 
           {/* Compact floating name tag + active buff icon */}
-          <Html position={[0, 1.92, 0]} center distanceFactor={22} style={{ pointerEvents: 'none' }}>
-            <div className="whitespace-nowrap rounded-md border border-white/15 bg-slate-950/80 px-2 py-0.5 text-[10px] font-bold text-white shadow">
-              {player.hasShield && <span className="mr-1">🛡️</span>}
-              {activeBuffMeta && <span className="mr-1">{activeBuffMeta.icon}</span>}
-              {player.username}
-              {player.locked && phase === 'hide' && (
-                <span className="ml-1 text-amber-300">LOCK</span>
-              )}
-            </div>
-          </Html>
+          <WorldBadgeSprite
+            position={[0, 1.92, 0]}
+            text={`${player.hasShield ? '🛡️ ' : ''}${activeBuffMeta ? `${activeBuffMeta.icon} ` : ''}${player.username}${player.locked && phase === 'hide' ? ' · LOCK' : ''}`}
+            borderColor={
+              player.locked && phase === 'hide'
+                ? 'rgba(250, 204, 21, 0.7)'
+                : 'rgba(255, 255, 255, 0.25)'
+            }
+            textColor={player.locked && phase === 'hide' ? '#fef08a' : '#ffffff'}
+            scale={0.95}
+          />
         </group>
       )}
 
@@ -383,11 +386,14 @@ export function PlayerAvatar({
               depthWrite={false}
             />
           </mesh>
-          <Html position={[0, 1.35, 0]} center distanceFactor={24} style={{ pointerEvents: 'none' }}>
-            <div className="animate-pulse whitespace-nowrap rounded-md border border-amber-400/80 bg-amber-500/25 px-1.5 py-0.5 text-[9px] font-black text-amber-200">
-              📡 {player.username}
-            </div>
-          </Html>
+          <WorldBadgeSprite
+            position={[0, 1.35, 0]}
+            text={`📡 ${player.username}`}
+            bgColor="rgba(120, 53, 15, 0.85)"
+            borderColor="#facc15"
+            textColor="#fef08a"
+            scale={0.9}
+          />
         </group>
       )}
 

@@ -2,8 +2,8 @@
 
 import { useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { Html } from '@react-three/drei';
 import * as THREE from 'three';
+import { WorldBadgeSprite } from '@/game/scene/WorldBadgeSprite';
 import {
   RigidBody,
   useSphericalJoint,
@@ -183,11 +183,13 @@ function PhysicsRagdoll({
           />
         </mesh>
         {isFall && (
-          <Html position={[0, 1.35, 0]} center style={{ pointerEvents: 'none' }}>
-            <div className="whitespace-nowrap rounded-lg border border-cyan-300/80 bg-rose-600/90 px-2.5 py-0.5 text-[11px] font-black tracking-wider text-white shadow-[0_0_20px_rgba(255,42,109,0.8)]">
-              ¡CAYENDO AL VACÍO!
-            </div>
-          </Html>
+          <WorldBadgeSprite
+            position={[0, 1.35, 0]}
+            text="¡CAYENDO AL VACÍO!"
+            bgColor="rgba(225, 29, 72, 0.92)"
+            borderColor="#67e8f9"
+            scale={1.05}
+          />
         )}
       </RigidBody>
 
@@ -439,11 +441,13 @@ function SingleExplosion({ event }: { event: EliminationEvent }) {
 
       {/* Floating ELIMINADO badge during first 1.6s for laser kills */}
       {!isFallEvent && elapsedRef.current < 1.6 && (
-        <Html position={[0, 2.25, 0]} center style={{ pointerEvents: 'none' }}>
-          <div className="animate-bounce whitespace-nowrap rounded-lg border border-rose-400/70 bg-rose-600/90 px-2.5 py-0.5 text-[11px] font-black tracking-wider text-white shadow-[0_0_20px_rgba(255,42,109,0.7)]">
-            ELIMINADO
-          </div>
-        </Html>
+        <WorldBadgeSprite
+          position={[0, 2.25, 0]}
+          text="ELIMINADO"
+          bgColor="rgba(225, 29, 72, 0.92)"
+          borderColor="#fb7185"
+          scale={1.05}
+        />
       )}
 
       {/* Stage 1 (0 -> 0.42s): Visible dying hit-stagger & crimson laser burn */}
