@@ -11,7 +11,11 @@ export async function POST(request: Request) {
     } = await supabase.auth.getUser();
     if (!user) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
 
-    const { roomId } = (await request.json().catch(() => ({}))) as { roomId?: string };
+    const { roomId, x, z } = (await request.json().catch(() => ({}))) as {
+      roomId?: string;
+      x?: number;
+      z?: number;
+    };
     if (!roomId) return NextResponse.json({ error: 'roomId requerido' }, { status: 400 });
 
     const admin = getAdminClient();
@@ -25,6 +29,8 @@ export async function POST(request: Request) {
 
     await broadcastEvent(`room:${roomId}`, 'player_fell', {
       userId: user.id,
+      x: typeof x === 'number' && Number.isFinite(x) ? x : undefined,
+      z: typeof z === 'number' && Number.isFinite(z) ? z : undefined,
     });
 
     // Check remaining alive players

@@ -111,6 +111,11 @@ export function OctagonFloor({ seed, roundNumber }: OctagonFloorProps) {
         <CylinderCollider args={[0.18, activeRadius * 0.94]} />
       </RigidBody>
 
+      {/* Fixed Rapier collider at the bottom of the deep abyss pit (-54y) so falling ragdolls smash & rest down below */}
+      <RigidBody type="fixed" position={[0, -54.2, 0]} restitution={0.32} friction={0.7}>
+        <CylinderCollider args={[0.4, 52]} />
+      </RigidBody>
+
       {/* Single draw-call InstancedMesh for all intact tiles */}
       <instancedMesh
         ref={meshRef}

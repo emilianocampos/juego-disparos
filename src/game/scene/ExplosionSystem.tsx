@@ -10,7 +10,10 @@ import {
   type RapierRigidBody,
 } from '@react-three/rapier';
 import { createPrng, seededRange } from '@/game/math/prng';
-import type { EliminationEvent } from '@/game/store/useGameStore';
+import {
+  liveFallCameraTarget,
+  type EliminationEvent,
+} from '@/game/store/useGameStore';
 
 interface ExplosionSystemProps {
   eliminations: EliminationEvent[];
@@ -101,10 +104,14 @@ function PhysicsRagdoll({
   color,
   blastVel,
   pistolVel,
+  isFall = false,
+  onTorsoPosition,
 }: {
   color: string;
   blastVel: [number, number, number];
   pistolVel: [number, number, number];
+  isFall?: boolean;
+  onTorsoPosition?: (lx: number, ly: number, lz: number) => void;
 }) {
   const torsoRef = useRef<RapierRigidBody>(null!);
   const headRef = useRef<RapierRigidBody>(null!);
@@ -112,6 +119,16 @@ function PhysicsRagdoll({
   const rightArmRef = useRef<RapierRigidBody>(null!);
   const leftLegRef = useRef<RapierRigidBody>(null!);
   const rightLegRef = useRef<RapierRigidBody>(null!);
+  const followLightRef = useRef<THREE.PointLight>(null);
+
+  useFrame(() => {
+    if (!torsoRef.current) return;
+    const tr = torsoRef.current.translation();
+    if (followLightRef.current) {
+      followLightRef.current.position.set(tr.x, tr.y + 1.4, tr.z);
+    }
+    onTorsoPosition?.(tr.x, tr.y, tr.z);
+  });
 
   useSphericalJoint(torsoRef, headRef, [
     [0, 0.28, 0],
@@ -136,20 +153,42 @@ function PhysicsRagdoll({
 
   return (
     <group>
+      {isFall && (
+        <pointLight
+          ref={followLightRef}
+          position={[0, 2.2, 0]}
+          color="#38bdf8"
+          intensity={55}
+          distance={22}
+        />
+      )}
       <RigidBody
         ref={torsoRef}
         type="dynamic"
         position={[-0.22, 0.88, 0]}
         linearVelocity={blastVel}
-        angularVelocity={[5.2, 3.2, -5.8]}
+        angularVelocity={isFall ? [6.8, 3.6, -6.4] : [5.2, 3.2, -5.8]}
         restitution={0.35}
         friction={0.55}
-        linearDamping={0.25}
+        linearDamping={isFall ? 0.05 : 0.25}
       >
         <mesh castShadow>
           <boxGeometry args={[0.32, 0.5, 0.42]} />
-          <meshStandardMaterial color="#0f172a" roughness={0.36} metalness={0.45} />
+          <meshStandardMaterial
+            color="#0f172a"
+            emissive={isFall ? color : '#000000'}
+            emissiveIntensity={isFall ? 0.28 : 0}
+            roughness={0.36}
+            metalness={0.45}
+          />
         </mesh>
+        {isFall && (
+          <Html position={[0, 1.35, 0]} center style={{ pointerEvents: 'none' }}>
+            <div className="whitespace-nowrap rounded-lg border border-cyan-300/80 bg-rose-600/90 px-2.5 py-0.5 text-[11px] font-black tracking-wider text-white shadow-[0_0_20px_rgba(255,42,109,0.8)]">
+              ¡CAYENDO AL VACÍO!
+            </div>
+          </Html>
+        )}
       </RigidBody>
 
       <RigidBody
@@ -259,7 +298,7 @@ function SingleExplosion({ event }: { event: EliminationEvent }) {
   const switchedToRagdollRef = useRef(isFallEvent);
   const [ragdollActive, setRagdollActive] = useState(isFallEvent);
 
-  const { sparks, debris, blastVel, pistolVel } = useMemo(() => {
+  const { sparks, debris, blastVel, pistolVel, spawnPos } = useMemo(() => {
     const rng = createPrng(event.seed);
 
     const sparkData = Array.from({ length: 24 }, () => {
@@ -287,28 +326,40 @@ function SingleExplosion({ event }: { event: EliminationEvent }) {
 
     const bTheta = rng() * Math.PI * 2;
     const isFall = event.cause === 'fall';
+    // Push falling player radially outward past the floor lip so they cleanly plunge down the abyss
+    const outAngle = Math.atan2(event.z, event.x);
+    const outCos = Math.cos(outAngle);
+    const outSin = Math.sin(outAngle);
+
+    const computedSpawnPos: [number, number, number] = isFall
+      ? [event.x + outCos * 1.15, 0, event.z + outSin * 1.15]
+      : [event.x, 0, event.z];
+
     const bodyVelocity: [number, number, number] = isFall
-      ? [Math.cos(bTheta) * 1.4, -3.5, Math.sin(bTheta) * 1.4]
+      ? [outCos * 3.6, -2.8, outSin * 3.6]
       : [
           Math.cos(bTheta) * seededRange(rng, 1.4, 2.8),
           seededRange(rng, 2.2, 3.6),
           Math.sin(bTheta) * seededRange(rng, 1.4, 2.8),
         ];
 
-    const pTheta = bTheta + seededRange(rng, 0.6, 1.8);
-    const pistolVelocity: [number, number, number] = [
-      Math.cos(pTheta) * seededRange(rng, 5.5, 9.5),
-      seededRange(rng, 6.0, 9.2),
-      Math.sin(pTheta) * seededRange(rng, 5.5, 9.5),
-    ];
+    const pTheta = isFall ? outAngle + 0.35 : bTheta + seededRange(rng, 0.6, 1.8);
+    const pistolVelocity: [number, number, number] = isFall
+      ? [Math.cos(pTheta) * 4.5, 2.2, Math.sin(pTheta) * 4.5]
+      : [
+          Math.cos(pTheta) * seededRange(rng, 5.5, 9.5),
+          seededRange(rng, 6.0, 9.2),
+          Math.sin(pTheta) * seededRange(rng, 5.5, 9.5),
+        ];
 
     return {
       sparks: sparkData,
       debris: debrisData,
       blastVel: bodyVelocity,
       pistolVel: pistolVelocity,
+      spawnPos: computedSpawnPos,
     };
-  }, [event.seed]);
+  }, [event.cause, event.seed, event.x, event.z]);
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -357,36 +408,40 @@ function SingleExplosion({ event }: { event: EliminationEvent }) {
   });
 
   return (
-    <group position={[event.x, 0, event.z]}>
-      <pointLight
-        ref={lightRef}
-        position={[0, 1.1, 0]}
-        color="#ff2a6d"
-        intensity={36}
-        distance={15}
-      />
+    <group position={spawnPos}>
+      {!isFallEvent && (
+        <>
+          <pointLight
+            ref={lightRef}
+            position={[0, 1.1, 0]}
+            color="#ff2a6d"
+            intensity={36}
+            distance={15}
+          />
 
-      <mesh ref={waveRef} position={[0, 0.12, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[0.45, 0.72, 24]} />
-        <meshBasicMaterial
-          color="#ff2a6d"
-          transparent
-          opacity={0.9}
-          toneMapped={false}
-          depthWrite={false}
-        />
-      </mesh>
+          <mesh ref={waveRef} position={[0, 0.12, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[0.45, 0.72, 24]} />
+            <meshBasicMaterial
+              color="#ff2a6d"
+              transparent
+              opacity={0.9}
+              toneMapped={false}
+              depthWrite={false}
+            />
+          </mesh>
 
-      <instancedMesh ref={sparksRef} args={[undefined, undefined, sparks.length]}>
-        <octahedronGeometry args={[1, 0]} />
-        <meshBasicMaterial color={event.color} toneMapped={false} />
-      </instancedMesh>
+          <instancedMesh ref={sparksRef} args={[undefined, undefined, sparks.length]}>
+            <octahedronGeometry args={[1, 0]} />
+            <meshBasicMaterial color={event.color} toneMapped={false} />
+          </instancedMesh>
+        </>
+      )}
 
-      {/* Floating ELIMINADO / CAÍDA badge during first 1.6s */}
-      {elapsedRef.current < 1.6 && (
+      {/* Floating ELIMINADO badge during first 1.6s for laser kills */}
+      {!isFallEvent && elapsedRef.current < 1.6 && (
         <Html position={[0, 2.25, 0]} center style={{ pointerEvents: 'none' }}>
           <div className="animate-bounce whitespace-nowrap rounded-lg border border-rose-400/70 bg-rose-600/90 px-2.5 py-0.5 text-[11px] font-black tracking-wider text-white shadow-[0_0_20px_rgba(255,42,109,0.7)]">
-            {isFallEvent ? '¡AL PRECIPICIO!' : 'ELIMINADO'}
+            ELIMINADO
           </div>
         </Html>
       )}
@@ -396,34 +451,47 @@ function SingleExplosion({ event }: { event: EliminationEvent }) {
         <DyingStaggerMesh color={event.color} elapsed={elapsed} />
       ) : (
         <>
-          {/* Stage 2 (0.42s+): Debris + Articulated White Ragdoll collapsing & tumbling */}
-          {debris.map((d) => (
-            <RigidBody
-              key={d.id}
-              type="dynamic"
-              position={d.offset}
-              linearVelocity={d.vel}
-              angularVelocity={d.angVel}
-              restitution={0.55}
-              friction={0.45}
-            >
-              <mesh castShadow>
-                <boxGeometry args={[d.size, d.size * 0.7, d.size]} />
-                <meshStandardMaterial
-                  color="#f1f5f9"
-                  emissive={event.color}
-                  emissiveIntensity={0.65}
-                  roughness={0.35}
-                  metalness={0.4}
-                />
-              </mesh>
-            </RigidBody>
-          ))}
+          {/* Stage 2 (0.42s+): Debris (only on laser explosion) + Articulated Ragdoll */}
+          {!isFallEvent &&
+            debris.map((d) => (
+              <RigidBody
+                key={d.id}
+                type="dynamic"
+                position={d.offset}
+                linearVelocity={d.vel}
+                angularVelocity={d.angVel}
+                restitution={0.55}
+                friction={0.45}
+              >
+                <mesh castShadow>
+                  <boxGeometry args={[d.size, d.size * 0.7, d.size]} />
+                  <meshStandardMaterial
+                    color="#f1f5f9"
+                    emissive={event.color}
+                    emissiveIntensity={0.65}
+                    roughness={0.35}
+                    metalness={0.4}
+                  />
+                </mesh>
+              </RigidBody>
+            ))}
 
           <PhysicsRagdoll
             color={event.color}
             blastVel={blastVel}
             pistolVel={pistolVel}
+            isFall={isFallEvent}
+            onTorsoPosition={
+              isFallEvent
+                ? (lx, ly, lz) => {
+                    if (liveFallCameraTarget.userId === event.userId) {
+                      liveFallCameraTarget.x = spawnPos[0] + lx;
+                      liveFallCameraTarget.y = spawnPos[1] + ly;
+                      liveFallCameraTarget.z = spawnPos[2] + lz;
+                    }
+                  }
+                : undefined
+            }
           />
         </>
       )}

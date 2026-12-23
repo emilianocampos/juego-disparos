@@ -44,7 +44,7 @@ function createChainLinkTexture(): THREE.CanvasTexture {
   const texture = new THREE.CanvasTexture(canvas);
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(12, 2.2);
+  texture.repeat.set(24, 2.4);
   texture.needsUpdate = true;
   return texture;
 }
@@ -130,10 +130,10 @@ export function OctagonCage() {
         {geometryData.sides.map((side) => (
           <mesh
             key={`pit-wall-${side.index}`}
-            position={[side.midX, -13.5, side.midZ]}
+            position={[side.midX, -27.5, side.midZ]}
             rotation={[0, side.rotY, 0]}
           >
-            <planeGeometry args={[side.length + 0.1, 26.5]} />
+            <planeGeometry args={[side.length + 0.15, 55]} />
             <meshStandardMaterial
               color="#0b1224"
               roughness={0.85}
@@ -144,34 +144,38 @@ export function OctagonCage() {
         ))}
 
         {/* Horizontal glowing depth rings descending into the chasm */}
-        {[-2.8, -6.5, -10.5, -15.0, -20.0].map((yPos, idx) => (
+        {[-4, -10, -17, -25, -34, -43, -51].map((yPos, idx) => (
           <mesh
             key={`depth-ring-${idx}`}
             position={[0, yPos, 0]}
             rotation={[-Math.PI / 2, 0, OCTAGON_ROTATION_OFFSET]}
           >
-            <ringGeometry args={[outerR - 0.25, outerR, 8]} />
+            <ringGeometry args={[outerR - 0.4, outerR, 8]} />
             <meshBasicMaterial
-              color={idx >= 3 ? '#ff2a6d' : '#00e5ff'}
+              color={idx >= 4 ? '#ff2a6d' : '#00e5ff'}
               transparent
-              opacity={Math.max(0.18, 0.7 - idx * 0.12)}
+              opacity={Math.max(0.22, 0.78 - idx * 0.09)}
               toneMapped={false}
               side={THREE.DoubleSide}
             />
           </mesh>
         ))}
 
+        {/* Inner abyss illumination so falling players see the chasm walls and themselves */}
+        <pointLight position={[0, -15, 0]} intensity={95} distance={110} color="#00e5ff" />
+        <pointLight position={[0, -38, 0]} intensity={110} distance={110} color="#ff2a6d" />
+
         {/* Deep abyss bottom reactor glow far below */}
-        <mesh position={[0, -25.5, 0]} rotation={[-Math.PI / 2, 0, OCTAGON_ROTATION_OFFSET]}>
+        <mesh position={[0, -54, 0]} rotation={[-Math.PI / 2, 0, OCTAGON_ROTATION_OFFSET]}>
           <circleGeometry args={[outerR + 0.5, 8]} />
           <meshBasicMaterial color="#050814" />
         </mesh>
-        <mesh position={[0, -25.2, 0]} rotation={[-Math.PI / 2, 0, OCTAGON_ROTATION_OFFSET]}>
-          <ringGeometry args={[2.5, 6.2, 8]} />
+        <mesh position={[0, -53.6, 0]} rotation={[-Math.PI / 2, 0, OCTAGON_ROTATION_OFFSET]}>
+          <ringGeometry args={[5.5, 13.5, 8]} />
           <meshBasicMaterial
             color="#1d4ed8"
             transparent
-            opacity={0.35}
+            opacity={0.45}
             toneMapped={false}
           />
         </mesh>

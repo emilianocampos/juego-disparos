@@ -270,16 +270,25 @@ export function RoomClient({
       .on('broadcast', { event: 'player_fell' }, ({ payload }) => {
         const fellUid = payload?.userId as string | undefined;
         if (!fellUid) return;
-        useGameStore.getState().eliminateByFall(fellUid);
+        useGameStore
+          .getState()
+          .eliminateByFall(
+            fellUid,
+            typeof payload?.x === 'number' ? payload.x : undefined,
+            typeof payload?.z === 'number' ? payload.z : undefined
+          );
       })
       .on('broadcast', { event: 'match_ended' }, ({ payload }) => {
         pendingNextRoundRef.current = null;
-        useGameStore
-          .getState()
-          .setMatchEnded(payload?.winnerId ?? null, Boolean(payload?.isTie));
+        // Let the falling player watch their character plunge down the abyss before showing the modal
+        setTimeout(() => {
+          useGameStore
+            .getState()
+            .setMatchEnded(payload?.winnerId ?? null, Boolean(payload?.isTie));
+        }, 2900);
         setTimeout(() => {
           router.replace('/lobby');
-        }, 6000);
+        }, 8200);
       })
       .on('broadcast', { event: 'reveal' }, ({ payload }) => {
         const offset = (payload.serverNowMs as number) - Date.now();
@@ -544,10 +553,12 @@ export function RoomClient({
   }, [allReady, handleStartMatch, isHost, room.status, starting]);
 
   const handleLocalFall = useCallback(async () => {
+    const state = useGameStore.getState();
+    const me = state.players[state.localPlayerId];
     await fetch('/api/match/fall', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ roomId: room.id }),
+      body: JSON.stringify({ roomId: room.id, x: me?.x, z: me?.z }),
     }).catch(() => {});
   }, [room.id]);
 

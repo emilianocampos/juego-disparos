@@ -3,17 +3,19 @@
 import { useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { useGameStore } from '@/game/store/useGameStore';
+import { liveFallCameraTarget, useGameStore } from '@/game/store/useGameStore';
 import { getActiveRadiusForRound } from '@/game/math/arenaGeometry';
 import { GAME_CONSTANTS } from '@/game/constants';
 
 const targetPos = new THREE.Vector3();
 const targetLook = new THREE.Vector3();
+const currentLook = new THREE.Vector3();
 
 /**
- * Angled top-down tactical camera that follows the arena scale.
- * During REVEAL, if someone was hit, zooms dramatically onto the dying character
- * so you watch the stagger + ragdoll collapse in slow motion.
+ * Angled top-down tactical camera that scales with the x2 larger arena.
+ * - When a player falls off the precipice, swoops over the edge and pitches downward
+ *   following their tumbling ragdoll deep into the glowing abyss!
+ * - During REVEAL, zooms dramatically onto laser eliminations in slow motion.
  */
 export function CameraRig() {
   const { camera } = useThree();
@@ -28,9 +30,34 @@ export function CameraRig() {
     }
 
     const activeRadius = getActiveRadiusForRound(state.roundNumber);
-    const zoomScale = Math.max(0.45, activeRadius / GAME_CONSTANTS.ARENA_OUTER_RADIUS);
+    const zoomScale = Math.max(0.38, activeRadius / GAME_CONSTANTS.ARENA_OUTER_RADIUS);
 
-    if (state.phase === 'reveal') {
+    const aliveCount = Object.values(state.players).filter((p) => p.alive).length;
+    const fallElapsedMs = Date.now() - liveFallCameraTarget.startedAtMs;
+    const shouldWatchFall =
+      liveFallCameraTarget.active &&
+      fallElapsedMs < 3800 &&
+      (liveFallCameraTarget.userId === state.localPlayerId || aliveCount <= 1);
+
+    let lerpSpeed = 5.5;
+
+    if (shouldWatchFall) {
+      // Cinematic Abyss Fall Camera: peer over the chasm rim and plunge down following the ragdoll!
+      lerpSpeed = 8.5;
+      const fx = liveFallCameraTarget.x;
+      const fy = liveFallCameraTarget.y;
+      const fz = liveFallCameraTarget.z;
+      const radialAngle = Math.atan2(fz, fx);
+      // Position camera slightly inward & offset laterally above the falling character looking steep down
+      const camOffsetR = 7.5;
+      const sideAngle = radialAngle + 0.48;
+      targetPos.set(
+        fx - Math.cos(sideAngle) * camOffsetR,
+        Math.max(-36, fy + 11.5),
+        fz - Math.sin(sideAngle) * camOffsetR
+      );
+      targetLook.set(fx, fy - 1.2, fz);
+    } else if (state.phase === 'reveal') {
       revealAngleRef.current += dt * 0.75;
       const latestElim =
         state.eliminations.length > 0
@@ -41,8 +68,8 @@ export function CameraRig() {
 
       if (isFreshElim && latestElim) {
         // Cinematic zoom-in onto the character dying!
-        const closeR = 6.8;
-        const closeY = 5.6;
+        const closeR = 7.4;
+        const closeY = 6.0;
         targetPos.set(
           latestElim.x + Math.sin(revealAngleRef.current) * closeR,
           closeY,
@@ -50,8 +77,8 @@ export function CameraRig() {
         );
         targetLook.set(latestElim.x, 0.85, latestElim.z);
       } else {
-        const orbitR = 26 * zoomScale + 6;
-        const orbitY = 23 * zoomScale + 5;
+        const orbitR = 46 * zoomScale + 8;
+        const orbitY = 40 * zoomScale + 7;
         targetPos.set(
           Math.sin(revealAngleRef.current) * orbitR,
           orbitY,
@@ -62,18 +89,19 @@ export function CameraRig() {
     } else {
       revealAngleRef.current = 0;
       const me = state.players[state.localPlayerId];
-      const focusX = me && me.alive ? me.x * 0.32 : 0;
-      const focusZ = me && me.alive ? me.z * 0.32 : 0;
+      const focusX = me && me.alive ? me.x * 0.48 : 0;
+      const focusZ = me && me.alive ? me.z * 0.48 : 0;
 
       targetPos.set(
         focusX,
-        30 * zoomScale + 6,
-        focusZ + 27 * zoomScale + 5
+        48 * zoomScale + 8,
+        focusZ + 42 * zoomScale + 7
       );
-      targetLook.set(focusX * 0.65, 0, focusZ * 0.65);
+      targetLook.set(focusX * 0.82, 0, focusZ * 0.82);
     }
 
-    camera.position.lerp(targetPos, 1 - Math.exp(-5.5 * rawDelta));
+    camera.position.lerp(targetPos, 1 - Math.exp(-lerpSpeed * rawDelta));
+    currentLook.lerp(targetLook, 1 - Math.exp(-(lerpSpeed + 2) * rawDelta));
 
     if (state.cameraShake > 0.01) {
       const s = state.cameraShake * 0.45;
@@ -81,7 +109,7 @@ export function CameraRig() {
       camera.position.y += (Math.random() - 0.5) * s;
     }
 
-    camera.lookAt(targetLook);
+    camera.lookAt(currentLook);
   });
 
   return null;

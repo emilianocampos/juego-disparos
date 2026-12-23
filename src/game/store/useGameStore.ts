@@ -42,6 +42,19 @@ export interface EliminationEvent {
   cause?: 'laser' | 'fall';
 }
 
+/**
+ * Mutable 60fps tracker updated directly by the Rapier falling ragdoll torso
+ * so CameraRig can smoothly follow the falling character down the abyss without React re-renders.
+ */
+export const liveFallCameraTarget = {
+  active: false,
+  userId: '',
+  startedAtMs: 0,
+  x: 0,
+  y: 0,
+  z: 0,
+};
+
 interface GameState {
   mode: 'practice' | 'online';
   phase: GamePhase;
@@ -63,7 +76,7 @@ interface GameState {
   setMoveVector: (x: number, z: number) => void;
   setLocalAimAngle: (angle: number) => void;
   updateLocalPosition: (x: number, z: number) => void;
-  eliminateByFall: (userId: string) => void;
+  eliminateByFall: (userId: string, fallX?: number, fallZ?: number) => void;
   lockLocalShot: () => void;
   setPhase: (phase: GamePhase, phaseEndsAtMs: number) => void;
   setClockOffsetMs: (offsetMs: number) => void;
@@ -130,31 +143,40 @@ export const useGameStore = create<GameState>((set) => ({
       };
     }),
 
-  eliminateByFall: (userId) =>
+  eliminateByFall: (userId, fallX, fallZ) =>
     set((state) => {
       const target = state.players[userId];
       if (!target || !target.alive) return state;
-      audioManager.playExplosion({ x: target.x, z: target.z });
+      const fx = typeof fallX === 'number' && Number.isFinite(fallX) ? fallX : target.x;
+      const fz = typeof fallZ === 'number' && Number.isFinite(fallZ) ? fallZ : target.z;
+      audioManager.playTileDrop();
+      audioManager.playExplosion({ x: fx, z: fz });
       const now = Date.now();
+      liveFallCameraTarget.active = true;
+      liveFallCameraTarget.userId = userId;
+      liveFallCameraTarget.startedAtMs = now;
+      liveFallCameraTarget.x = fx;
+      liveFallCameraTarget.y = 0.85;
+      liveFallCameraTarget.z = fz;
       return {
         players: {
           ...state.players,
-          [userId]: { ...target, alive: false },
+          [userId]: { ...target, x: fx, z: fz, alive: false },
         },
         eliminations: [
           ...state.eliminations.slice(-12),
           {
             id: `fall-${state.roundNumber}-${userId}-${now}`,
             userId,
-            x: target.x,
-            z: target.z,
+            x: fx,
+            z: fz,
             color: target.color,
-            seed: state.seed + now % 997,
+            seed: state.seed + (now % 997),
             createdAtMs: now,
             cause: 'fall',
           },
         ],
-        cameraShake: 0.4,
+        cameraShake: 0.45,
       };
     }),
 
@@ -240,8 +262,11 @@ export const useGameStore = create<GameState>((set) => ({
 
   setSlowMoActive: (slowMoActive) => set({ slowMoActive }),
 
-  initMatch: ({ mode, localPlayerId, seed, players, roundNumber = 1 }) =>
-    set({
+  initMatch: ({ mode, localPlayerId, seed, players, roundNumber = 1 }) => {
+    liveFallCameraTarget.active = false;
+    liveFallCameraTarget.userId = '';
+    liveFallCameraTarget.startedAtMs = 0;
+    return set({
       mode,
       localPlayerId,
       seed,
@@ -255,7 +280,8 @@ export const useGameStore = create<GameState>((set) => ({
       cameraShake: 0,
       slowMoActive: false,
       phase: 'waiting',
-    }),
+    });
+  },
 
   setMatchEnded: (winnerId, isTie) =>
     set({

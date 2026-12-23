@@ -278,7 +278,7 @@ export function PracticeArenaClient({ username }: { username: string }) {
         useGameStore
           .getState()
           .setMatchEnded(alive.length === 1 ? alive[0].id : null, alive.length === 0);
-      }, 1400);
+      }, 2900);
     }
   }, []);
 
