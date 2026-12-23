@@ -148,12 +148,14 @@ function LocalMovementController({ onPlayerFall }: { onPlayerFall?: () => void }
       );
       state.updateLocalPosition(next.x, next.z);
 
-      // Check if player stepped off the intact floor into the abyss!
-      const activeR = getActiveRadiusForRound(state.roundNumber);
-      if (!isPointInsideOctagon(next.x, next.z, activeR + 0.12)) {
-        state.eliminateByFall(state.localPlayerId);
-        onPlayerFall?.();
-        return;
+      // Check if player stepped off the intact floor into the abyss (only possible once outer rings start dropping on Round 2+)!
+      if (state.roundNumber > 1) {
+        const activeR = getActiveRadiusForRound(state.roundNumber);
+        if (!isPointInsideOctagon(next.x, next.z, activeR + 0.05)) {
+          state.eliminateByFall(state.localPlayerId);
+          onPlayerFall?.();
+          return;
+        }
       }
     }
 

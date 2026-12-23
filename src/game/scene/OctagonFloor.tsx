@@ -6,6 +6,7 @@ import { RigidBody, CuboidCollider, CylinderCollider } from '@react-three/rapier
 import {
   generateArenaTiles,
   getActiveRadiusForRound,
+  OCTAGON_ROTATION_OFFSET,
   type ArenaTile,
 } from '@/game/math/arenaGeometry';
 
@@ -113,13 +114,45 @@ export function OctagonFloor({ seed, roundNumber }: OctagonFloorProps) {
   }, [intactTiles, roundNumber]);
 
   const activeRadius = getActiveRadiusForRound(roundNumber);
+  // On Round 1, extend solid deck flush under the outer MMA cage skirt (+0.65) so zero perimeter gap exists
+  const visualDeckRadius = roundNumber <= 1 ? activeRadius + 0.65 : activeRadius;
+  const colliderRadius = roundNumber <= 1 ? activeRadius + 0.65 : activeRadius;
+  const apothem = colliderRadius * Math.cos(Math.PI / 8);
+  const halfSide = colliderRadius * Math.sin(Math.PI / 8);
 
   return (
     <group name="octagon-segmented-floor">
-      {/* Fixed Rapier collider for intact floor surface (debris & eliminated bodies bounce on it) */}
-      <RigidBody type="fixed" position={[0, -0.18, 0]} restitution={0.42} friction={0.6}>
-        <CylinderCollider args={[0.18, activeRadius * 0.94]} />
+      {/* Exact 100%-coverage Octagonal Rapier floor collider (union of 4 rotated cuboids = exact regular octagon, zero corner/edge gaps!) */}
+      <RigidBody type="fixed" position={[0, -0.18, 0]} restitution={0.42} friction={0.6} colliders={false}>
+        {[0, 1, 2, 3].map((k) => (
+          <CuboidCollider
+            key={`oct-col-${k}`}
+            args={[halfSide, 0.18, apothem]}
+            rotation={[0, (k * Math.PI) / 4, 0]}
+          />
+        ))}
       </RigidBody>
+
+      {/* Solid seamless octagonal deck sealing 100% of the intact floor (zero gaps where floor exists!) */}
+      <mesh
+        position={[0, -0.19, 0]}
+        rotation={[0, OCTAGON_ROTATION_OFFSET, 0]}
+        receiveShadow
+      >
+        <cylinderGeometry args={[visualDeckRadius, visualDeckRadius, 0.35, 8]} />
+        <meshStandardMaterial color="#3c4452" roughness={0.64} metalness={0.14} />
+      </mesh>
+
+      {/* Glowing danger rim border along the outer edge of the currently intact floor (Round 2+) */}
+      {roundNumber > 1 && (
+        <mesh
+          position={[0, 0.006, 0]}
+          rotation={[-Math.PI / 2, 0, OCTAGON_ROTATION_OFFSET]}
+        >
+          <ringGeometry args={[Math.max(0.5, activeRadius - 0.28), activeRadius, 8]} />
+          <meshBasicMaterial color="#ff2a6d" toneMapped={false} />
+        </mesh>
+      )}
 
       {/* Fixed Rapier collider at the bottom of the deep abyss pit (-54y) so falling ragdolls smash & rest down below */}
       <RigidBody type="fixed" position={[0, -54.2, 0]} restitution={0.32} friction={0.7}>

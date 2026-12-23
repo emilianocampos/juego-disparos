@@ -44,17 +44,17 @@ export function generateArenaTiles(seed = 1337): ArenaTile[] {
 
   let id = 0;
 
-  // Inner core ring (ring 0): 8 wedge-like segments around center
+  // Concentric octagonal rings (tightly fitted panels on top of the sealed intact octagon deck)
   for (let ring = 0; ring < rings; ring++) {
     const innerR = ring * ringStep;
     const outerR = (ring + 1) * ringStep;
     const midR = (innerR + outerR) * 0.5;
-    const depth = ringStep * 0.92;
+    const depth = ringStep * 0.98;
 
     // Outer rings drop first: ring 4 -> drops on round 2, ring 3 -> round 3, ..., ring 0 -> never (99)
     const dropRound = ring === 0 ? 99 : rings - ring + 1;
 
-    // More subdivisions on outer rings for rich tile-breaking look
+    // Subdivisions on outer rings for rich tile-breaking look when detaching
     const subsPerSide = ring === 0 ? 1 : ring <= 2 ? 2 : 3;
 
     for (let side = 0; side < 8; side++) {
@@ -67,7 +67,7 @@ export function generateArenaTiles(seed = 1337): ArenaTile[] {
       const x1 = Math.cos(a1) * midR;
       const z1 = Math.sin(a1) * midR;
       const sideLen = Math.hypot(x1 - x0, z1 - z0);
-      const tileWidth = (sideLen / subsPerSide) * 0.92;
+      const tileWidth = (sideLen / subsPerSide) * 0.98;
 
       for (let sub = 0; sub < subsPerSide; sub++) {
         const frac = (sub + 0.5) / subsPerSide;
