@@ -65,15 +65,20 @@ function purgeStaleSupabaseCookies() {
   });
 }
 
+const DEFAULT_GOOGLE_CLIENT_ID =
+  '802679283351-1e2898am7gp0h453sd1lt6hlejptgk3u.apps.googleusercontent.com';
+
 export function AuthForm() {
   const router = useRouter();
-  const googleClientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim() ?? '';
+  const googleClientId =
+    process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim() || DEFAULT_GOOGLE_CLIENT_ID;
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [gisReady, setGisReady] = useState(false);
+  const [gisFailed, setGisFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -159,6 +164,12 @@ export function AuthForm() {
     if (googleClientId && window.google?.accounts?.id) {
       initGoogleIdentity();
     }
+    const fallbackTimer = setTimeout(() => {
+      if (!window.google?.accounts?.id) {
+        setGisFailed(true);
+      }
+    }, 4500);
+    return () => clearTimeout(fallbackTimer);
   }, [googleClientId, initGoogleIdentity]);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -259,7 +270,7 @@ export function AuthForm() {
         </p>
       </div>
 
-      {googleClientId ? (
+      {googleClientId && !gisFailed ? (
         <div className="relative flex min-h-[44px] w-full flex-col items-center justify-center">
           <div
             ref={googleBtnRef}
