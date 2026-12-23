@@ -8,6 +8,7 @@ import {
   Crown,
   Loader2,
   Play,
+  Send,
   Settings2,
   Trophy,
   UserMinus,
@@ -93,6 +94,10 @@ export function RoomClient({
   const [togglingReady, setTogglingReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [myRankedOutcome, setMyRankedOutcome] = useState<RankedOutcomeSummary | null>(null);
+  const [lobbyOnlineUsers, setLobbyOnlineUsers] = useState<
+    Array<{ userId: string; username: string; avatar: string | null }>
+  >([]);
+  const [invitedIds, setInvitedIds] = useState<Set<string>>(new Set());
   const rankedAutoReadySentRef = useRef(false);
   const membersRef = useRef<RoomMember[]>(initialMembers);
   useEffect(() => {
@@ -380,14 +385,57 @@ export function RoomClient({
     };
   }, [applyRoundStart, currentUser.id, currentUser.username, refreshMembers, room.id, room.status, router]);
 
-  // Lightweight fallback sync every 3s while in waiting room
+  // Lightweight fallback sync every 2.5s + live Lobby presence so you can invite online players in-app!
   useEffect(() => {
     if (room.status !== 'lobby') return;
     const poll = setInterval(() => {
       refreshMembers();
-    }, 3000);
-    return () => clearInterval(poll);
-  }, [refreshMembers, room.status]);
+    }, 2500);
+
+    const supabase = createClient();
+    const lobbyPresence = supabase.channel('global-lobby-presence');
+    lobbyPresence
+      .on('presence', { event: 'sync' }, () => {
+        const state = lobbyPresence.presenceState<{
+          userId: string;
+          username: string;
+          avatar: string | null;
+        }>();
+        const list: Array<{ userId: string; username: string; avatar: string | null }> = [];
+        for (const [key, entries] of Object.entries(state)) {
+          if (key === currentUser.id) continue;
+          const first = entries[0];
+          if (first) {
+            list.push({
+              userId: first.userId ?? key,
+              username: first.username ?? 'Piloto',
+              avatar: first.avatar ?? null,
+            });
+          }
+        }
+        setLobbyOnlineUsers(list);
+      })
+      .subscribe();
+
+    return () => {
+      clearInterval(poll);
+      supabase.removeChannel(lobbyPresence);
+    };
+  }, [currentUser.id, refreshMembers, room.status]);
+
+  async function handleInviteInApp(targetUserId: string) {
+    setInvitedIds((prev) => new Set(prev).add(targetUserId));
+    await fetch('/api/room/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        roomId: room.id,
+        action: 'invite',
+        targetUserId,
+        fromUsername: currentUser.username ?? 'Piloto',
+      }),
+    }).catch(() => {});
+  }
 
   // Client-side phase timer synced to server clock offset
   useEffect(() => {
@@ -721,7 +769,12 @@ export function RoomClient({
               <button
                 type="button"
                 onClick={handleStartMatch}
-                disabled={starting || !allReady}
+                disabled={
+                  starting ||
+                  members.length < 2 ||
+                  (!room.is_ranked &&
+                    !members.every((m) => m.is_ready || m.user_id === room.host_id))
+                }
                 className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-400 px-5 py-2.5 text-xs font-black text-slate-950 shadow-[0_0_20px_rgba(0,229,255,0.35)] hover:brightness-110 disabled:opacity-50 cursor-pointer"
               >
                 {starting ? (
@@ -729,7 +782,11 @@ export function RoomClient({
                 ) : (
                   <Play className="h-4 w-4 fill-current" />
                 )}
-                {allReady ? 'INICIANDO...' : `ESPERANDO LISTOS (${readyCount}/${members.length})`}
+                {members.length < 2
+                  ? 'ESPERANDO JUGADORES (MÍN. 2)'
+                  : allReady
+                    ? 'INICIANDO...'
+                    : 'INICIAR PARTIDA'}
               </button>
             )}
           </div>
@@ -800,6 +857,54 @@ export function RoomClient({
             );
           })}
         </div>
+
+        {/* In-App Live Lobby Invite Panel (Zero WhatsApp required!) */}
+        {!room.is_ranked && (
+          <div className="rounded-xl border border-cyan-400/25 bg-[#070b18] p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-black uppercase tracking-wider text-cyan-300">
+                Invitar jugadores conectados en el Lobby
+              </p>
+              <span className="text-[11px] text-slate-400">
+                {room.is_public
+                  ? 'Tu sala ya aparece abierta en el Lobby para todos'
+                  : 'Sala privada (solo invitación o código)'}
+              </span>
+            </div>
+
+            {lobbyOnlineUsers.filter((u) => !members.some((m) => m.user_id === u.userId))
+              .length === 0 ? (
+              <p className="text-xs text-slate-400">
+                Cualquier jugador que esté en el Lobby puede entrar directo haciendo clic en{' '}
+                <strong className="text-cyan-300">{room.name}</strong> en &ldquo;Salas Abiertas en Vivo&rdquo;.
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {lobbyOnlineUsers
+                  .filter((u) => !members.some((m) => m.user_id === u.userId))
+                  .map((u) => {
+                    const sent = invitedIds.has(u.userId);
+                    return (
+                      <button
+                        key={u.userId}
+                        type="button"
+                        onClick={() => handleInviteInApp(u.userId)}
+                        disabled={sent}
+                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                          sent
+                            ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
+                            : 'border-cyan-400/40 bg-cyan-400/15 text-cyan-200 hover:bg-cyan-400/25'
+                        }`}
+                      >
+                        <Send className="h-3 w-3" />
+                        {sent ? `Invitado ${u.username} ✓` : `Invitar a ${u.username}`}
+                      </button>
+                    );
+                  })}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Host Settings */}
         {isHost && !room.is_ranked && (

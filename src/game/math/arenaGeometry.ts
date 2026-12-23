@@ -11,6 +11,8 @@ export interface ArenaTile {
   rotationY: number;
   width: number;
   depth: number;
+  /** Local 2D polygon vertices relative to (x, z) for exact trapezoidal/wedge extrusion */
+  localPoly: Array<[number, number]>;
   dropRound: number; // round at which this tile detaches (99 = never drops)
   impulse: [number, number, number];
   torque: [number, number, number];
@@ -44,17 +46,14 @@ export function generateArenaTiles(seed = 1337): ArenaTile[] {
 
   let id = 0;
 
-  // Concentric octagonal rings (tightly fitted panels on top of the sealed intact octagon deck)
+  // Exact trapezoidal / wedge octagonal segments (zero rectangular overhang!)
   for (let ring = 0; ring < rings; ring++) {
-    const innerR = ring * ringStep;
-    const outerR = (ring + 1) * ringStep;
-    const midR = (innerR + outerR) * 0.5;
-    const depth = ringStep * 0.98;
+    const innerR = ring === 0 ? 0.25 : ring * ringStep + 0.05;
+    const outerR = (ring + 1) * ringStep - 0.05;
+    const depth = outerR - innerR;
 
     // Outer rings drop first: ring 4 -> drops on round 2, ring 3 -> round 3, ..., ring 0 -> never (99)
     const dropRound = ring === 0 ? 99 : rings - ring + 1;
-
-    // Subdivisions on outer rings for rich tile-breaking look when detaching
     const subsPerSide = ring === 0 ? 1 : ring <= 2 ? 2 : 3;
 
     for (let side = 0; side < 8; side++) {
@@ -62,33 +61,56 @@ export function generateArenaTiles(seed = 1337): ArenaTile[] {
       const a1 = OCTAGON_ROTATION_OFFSET + ((side + 1) * Math.PI) / 4;
       const midAngle = (a0 + a1) * 0.5;
 
-      const x0 = Math.cos(a0) * midR;
-      const z0 = Math.sin(a0) * midR;
-      const x1 = Math.cos(a1) * midR;
-      const z1 = Math.sin(a1) * midR;
-      const sideLen = Math.hypot(x1 - x0, z1 - z0);
-      const tileWidth = (sideLen / subsPerSide) * 0.98;
+      const ix0 = Math.cos(a0) * innerR;
+      const iz0 = Math.sin(a0) * innerR;
+      const ix1 = Math.cos(a1) * innerR;
+      const iz1 = Math.sin(a1) * innerR;
+
+      const ox0 = Math.cos(a0) * outerR;
+      const oz0 = Math.sin(a0) * outerR;
+      const ox1 = Math.cos(a1) * outerR;
+      const oz1 = Math.sin(a1) * outerR;
 
       for (let sub = 0; sub < subsPerSide; sub++) {
-        const frac = (sub + 0.5) / subsPerSide;
-        const x = x0 + (x1 - x0) * frac;
-        const z = z0 + (z1 - z0) * frac;
+        // Tiny seam inset between adjacent subdivisions for crisp tactical mat panel lines
+        const pad = subsPerSide > 1 ? 0.012 : 0.008;
+        const f0 = sub / subsPerSide + pad;
+        const f1 = (sub + 1) / subsPerSide - pad;
+
+        const p0x = ix0 + (ix1 - ix0) * f0;
+        const p0z = iz0 + (iz1 - iz0) * f0;
+        const p1x = ix0 + (ix1 - ix0) * f1;
+        const p1z = iz0 + (iz1 - iz0) * f1;
+        const p2x = ox0 + (ox1 - ox0) * f1;
+        const p2z = oz0 + (oz1 - oz0) * f1;
+        const p3x = ox0 + (ox1 - ox0) * f0;
+        const p3z = oz0 + (oz1 - oz0) * f0;
+
+        const cx = (p0x + p1x + p2x + p3x) * 0.25;
+        const cz = (p0z + p1z + p2z + p3z) * 0.25;
+        const outerWidth = Math.hypot(p2x - p3x, p2z - p3z);
 
         tiles.push({
           id: id++,
           ring,
           sector: side,
           subIndex: sub,
-          x,
-          z,
+          x: cx,
+          z: cz,
           rotationY: -midAngle + Math.PI / 2,
-          width: Math.max(0.9, tileWidth),
-          depth,
+          width: Math.max(0.9, outerWidth),
+          depth: Math.max(0.9, depth),
+          localPoly: [
+            [p0x - cx, p0z - cz],
+            [p1x - cx, p1z - cz],
+            [p2x - cx, p2z - cz],
+            [p3x - cx, p3z - cz],
+          ],
           dropRound,
           impulse: [
-            seededRange(rng, -1.8, 1.8) + Math.cos(midAngle) * 1.4,
-            seededRange(rng, -3.5, -1.2),
-            seededRange(rng, -1.8, 1.8) + Math.sin(midAngle) * 1.4,
+            seededRange(rng, -1.8, 1.8) + Math.cos(midAngle) * 2.2,
+            seededRange(rng, -3.8, -1.4),
+            seededRange(rng, -1.8, 1.8) + Math.sin(midAngle) * 2.2,
           ],
           torque: [
             seededRange(rng, -2.5, 2.5),

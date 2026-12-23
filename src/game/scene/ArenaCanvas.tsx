@@ -311,7 +311,7 @@ export function ArenaCanvas({ onFireShot, onPlayerFall }: ArenaCanvasProps) {
       <Canvas
         shadows={effectiveQuality !== 'low'}
         dpr={[1, maxDpr]}
-        camera={{ fov: 44, near: 0.5, far: 450, position: [0, 56, 49] }}
+        camera={{ fov: 44, near: 0.5, far: 340, position: [0, 44, 38] }}
         gl={{
           antialias: effectiveQuality === 'high' && !isMobile,
           powerPreference: 'high-performance',

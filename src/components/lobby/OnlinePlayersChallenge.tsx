@@ -28,15 +28,6 @@ interface OnlinePlayersChallengeProps {
   };
 }
 
-function generateDuelCode(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let out = '1V';
-  for (let i = 0; i < 4; i++) {
-    out += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return out;
-}
-
 export function OnlinePlayersChallenge({ currentUser }: OnlinePlayersChallengeProps) {
   const router = useRouter();
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([]);
@@ -95,66 +86,35 @@ export function OnlinePlayersChallenge({ currentUser }: OnlinePlayersChallengePr
     };
   }, [currentUser.avatar, currentUser.id, currentUser.username]);
 
-  async function createDuelRoom(targetLabel: string) {
-    const supabase = createClient();
-    const code = generateDuelCode();
-    const roomName = `Duelo 1v1: ${currentUser.username} vs ${targetLabel}`;
-
-    const { data: room, error: roomErr } = await supabase
-      .from('rooms')
-      .insert({
-        code,
-        name: roomName.slice(0, 40),
-        is_public: false,
-        is_ranked: false,
-        host_id: currentUser.id,
-        max_players: 2,
-        status: 'lobby',
-        settings: {
-          showSeconds: GAME_CONSTANTS.SHOW_PHASE_SECONDS,
-          hideSeconds: GAME_CONSTANTS.HIDE_PHASE_SECONDS,
-          hitboxRadius: GAME_CONSTANTS.HITBOX_RADIUS,
-        },
-      })
-      .select('id, code, name')
-      .single();
-
-    if (roomErr || !room) {
-      throw new Error(roomErr?.message ?? 'No se pudo crear la sala de desafío.');
-    }
-
-    await supabase.from('room_players').insert({
-      room_id: room.id,
-      user_id: currentUser.id,
-      is_ready: true,
-      is_alive: true,
+  async function createDuelRoomOnServer(
+    targetLabel: string,
+    inviteTargetUserId?: string,
+    isPublic = true
+  ) {
+    const res = await fetch('/api/rooms/public', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: `Duelo 1v1: ${currentUser.username} vs ${targetLabel}`.slice(0, 40),
+        isPublic,
+        maxPlayers: 2,
+        hideSeconds: GAME_CONSTANTS.HIDE_PHASE_SECONDS,
+        inviteTargetUserId,
+        fromUsername: currentUser.username,
+      }),
     });
-
-    return room;
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.room?.code) {
+      throw new Error(data?.error ?? 'No se pudo crear la sala de desafío.');
+    }
+    return data.room as { id: string; code: string; name: string };
   }
 
   async function handleChallengeOnline(target: OnlineUser) {
     setBusyId(target.userId);
     setError(null);
     try {
-      const room = await createDuelRoom(target.username);
-      const supabase = createClient();
-
-      // Send live real-time challenge popup to target user
-      const targetCh = supabase.channel(`user-challenges:${target.userId}`);
-      await targetCh.subscribe();
-      await targetCh.send({
-        type: 'broadcast',
-        event: 'challenge_invite',
-        payload: {
-          fromUserId: currentUser.id,
-          fromUsername: currentUser.username,
-          roomCode: room.code,
-          roomName: room.name,
-        },
-      });
-      supabase.removeChannel(targetCh);
-
+      const room = await createDuelRoomOnServer(target.username, target.userId, true);
       router.push(`/room/${room.code}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al enviar el desafío.');
@@ -168,7 +128,7 @@ export function OnlinePlayersChallenge({ currentUser }: OnlinePlayersChallengePr
     setBusyId(key);
     setError(null);
     try {
-      const room = await createDuelRoom(targetName ?? 'Rival');
+      const room = await createDuelRoomOnServer(targetName ?? 'Rival', undefined, false);
       const duelUrl = `${window.location.origin}/room/${room.code}`;
       const greeting = targetName ? `¡Ey ${targetName}! ` : '';
       const msg = encodeURIComponent(
@@ -257,9 +217,8 @@ export function OnlinePlayersChallenge({ currentUser }: OnlinePlayersChallengePr
 
       {/* Online players list */}
       {onlineUsers.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-white/15 bg-[#070b18]/60 p-5 text-center text-xs text-slate-400">
-          No hay otros jugadores conectados en el lobby ahora mismo. Usá{' '}
-          <strong className="text-emerald-300">Desafiar por WhatsApp</strong> para invitar a un amigo al instante.
+        <div className="rounded-xl border border-dashed border-white/15 bg-[#070b18]/60 p-4 text-center text-xs text-slate-400">
+          Cuando haya otros jugadores en el Lobby vas a verlos acá para desafiarlos en 1 clic dentro del juego.
         </div>
       ) : (
         <div className="grid gap-2.5 sm:grid-cols-2">

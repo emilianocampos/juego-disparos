@@ -10,6 +10,8 @@ import { OnlinePlayersChallenge } from '@/components/lobby/OnlinePlayersChalleng
 import { t } from '@/lib/i18n';
 import type { Profile, PlayerStats, RankTier, Room } from '@/lib/supabase/types';
 
+export const dynamic = 'force-dynamic';
+
 export default async function LobbyPage() {
   const supabase = await createClient();
   const {
@@ -49,7 +51,7 @@ export default async function LobbyPage() {
       .maybeSingle(),
     supabase
       .from('rooms')
-      .select('*, room_players(count)')
+      .select('*, room_players(user_id)')
       .eq('is_public', true)
       .eq('is_ranked', false)
       .eq('status', 'lobby')
@@ -90,13 +92,15 @@ export default async function LobbyPage() {
     }
   }
 
-  const initialRooms = (roomsData ?? []).map((r) => {
-    const rp = (r as unknown as { room_players?: Array<{ count: number }> }).room_players;
-    return {
-      ...(r as Room),
-      player_count: rp?.[0]?.count ?? 0,
-    };
-  });
+  const initialRooms = (roomsData ?? [])
+    .map((r) => {
+      const rp = (r as unknown as { room_players?: Array<{ user_id: string }> }).room_players;
+      return {
+        ...(r as Room),
+        player_count: Array.isArray(rp) ? rp.length : 0,
+      };
+    })
+    .filter((r) => r.player_count > 0 && r.player_count < r.max_players);
 
   return (
     <div className="flex flex-1 flex-col bg-octagon-grid">
@@ -140,6 +144,12 @@ export default async function LobbyPage() {
           </Link>
         </section>
 
+        <RoomList
+          userId={profile.id}
+          username={profile.username ?? 'Piloto'}
+          initialRooms={initialRooms}
+        />
+
         <RankedQueueCard userId={profile.id} rankedSummary={rankedSummary} />
 
         <OnlinePlayersChallenge
@@ -148,12 +158,6 @@ export default async function LobbyPage() {
             username: profile.username ?? 'Piloto',
             avatar: profile.avatar,
           }}
-        />
-
-        <RoomList
-          userId={profile.id}
-          username={profile.username ?? 'Piloto'}
-          initialRooms={initialRooms}
         />
       </main>
     </div>

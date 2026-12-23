@@ -61,7 +61,7 @@ Deno.serve(async (req) => {
   }
 
   // Anti-cheat 1: position must be inside the active octagonal floor
-  const activeRadius = Number(round.floor_state?.activeRadius ?? 48);
+  const activeRadius = Number(round.floor_state?.activeRadius ?? 32);
   if (!isPointInsideOctagon(x, z, activeRadius)) {
     return jsonResponse({ error: 'Posición fuera del piso activo' }, 400);
   }
@@ -70,8 +70,8 @@ Deno.serve(async (req) => {
   const spawn = round.floor_state?.spawns?.[user.id];
   if (spawn) {
     const movedDist = Math.hypot(x - spawn.x, z - spawn.z);
-    // Max possible movement during 4s show + 12s hide at 13.5 u/s + generous latency margin
-    const maxPlausibleDist = 13.5 * 18;
+    // Max possible movement during 4s show + 12s hide at 9.4 u/s + Overcharge margin
+    const maxPlausibleDist = 9.4 * 1.5 * 18;
     if (movedDist > maxPlausibleDist) {
       return jsonResponse({ error: 'Movimiento fuera de rango plausible' }, 400);
     }

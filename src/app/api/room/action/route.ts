@@ -30,9 +30,10 @@ export async function POST(request: Request) {
 
     const body = (await request.json().catch(() => ({}))) as {
       roomId?: string;
-      action?: 'toggle_ready' | 'leave' | 'kick' | 'settings' | 'sync';
+      action?: 'toggle_ready' | 'leave' | 'kick' | 'settings' | 'sync' | 'invite';
       isReady?: boolean;
       targetUserId?: string;
+      fromUsername?: string;
       maxPlayers?: number;
       hideSeconds?: number;
     };
@@ -55,6 +56,19 @@ export async function POST(request: Request) {
     if (body.action === 'sync') {
       const members = await fetchNormalizedMembers(room.id);
       return NextResponse.json({ ok: true, room, members });
+    }
+
+    if (body.action === 'invite') {
+      if (!body.targetUserId) {
+        return NextResponse.json({ error: 'Jugador destino requerido' }, { status: 400 });
+      }
+      await broadcastEvent(`user-challenges:${body.targetUserId}`, 'challenge_invite', {
+        fromUserId: user.id,
+        fromUsername: body.fromUsername ?? 'Piloto',
+        roomCode: room.code,
+        roomName: room.name,
+      });
+      return NextResponse.json({ ok: true });
     }
 
     if (body.action === 'toggle_ready') {

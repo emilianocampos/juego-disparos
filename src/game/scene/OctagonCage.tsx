@@ -44,7 +44,7 @@ function createChainLinkTexture(): THREE.CanvasTexture {
   const texture = new THREE.CanvasTexture(canvas);
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(24, 2.4);
+  texture.repeat.set(16, 2.3);
   texture.needsUpdate = true;
   return texture;
 }

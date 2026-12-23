@@ -52,9 +52,10 @@ export async function POST(request: Request) {
       );
     }
 
-    if (!room.is_ranked && !players.every((p) => p.is_ready)) {
+    // If the Host explicitly clicked Start, count the Host as ready automatically
+    if (!room.is_ranked && !players.every((p) => p.is_ready || p.user_id === room.host_id)) {
       return NextResponse.json(
-        { error: 'Todos los jugadores en la sala deben marcar "Listo" para iniciar.' },
+        { error: 'Todos los invitados en la sala deben marcar "Listo" para iniciar.' },
         { status: 400 }
       );
     }
