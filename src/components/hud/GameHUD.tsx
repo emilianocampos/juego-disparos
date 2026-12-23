@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Eye, EyeOff, Crosshair, Skull, Sparkles, Maximize2, Minimize2 } from 'lucide-react';
 import { useGameStore } from '@/game/store/useGameStore';
 import { useSettingsStore, type GraphicsQuality } from '@/game/store/useSettingsStore';
+import { POWERUP_CATALOG } from '@/game/powerups/powerUpTypes';
 import { AudioControls } from '@/components/ui/AudioControls';
 import { audioManager } from '@/game/audio/audioManager';
 
@@ -178,6 +179,29 @@ export function GameHUD() {
               Bloqueados: {lockedCount}/{alivePlayers.length}
             </div>
           )}
+
+          {/* Active Power-Ups on Local Player */}
+          {me && me.alive && (me.hasShield || me.activeBuff) && (
+            <div className="flex flex-col gap-1">
+              {me.hasShield && (
+                <div className="rounded-lg border border-sky-400/50 bg-sky-500/20 px-2.5 py-1 text-[10px] font-black text-sky-200 backdrop-blur-md">
+                  🛡️ ESCUDO ACTIVO (1 vida extra)
+                </div>
+              )}
+              {me.activeBuff && (
+                <div
+                  className="rounded-lg border px-2.5 py-1 text-[10px] font-black text-white backdrop-blur-md"
+                  style={{
+                    borderColor: POWERUP_CATALOG[me.activeBuff].color,
+                    backgroundColor: 'rgba(12, 18, 36, 0.85)',
+                  }}
+                >
+                  {POWERUP_CATALOG[me.activeBuff].icon}{' '}
+                  {POWERUP_CATALOG[me.activeBuff].shortLabel}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Center: Phase Badge + Countdown */}
@@ -239,9 +263,9 @@ export function GameHUD() {
         </div>
       </div>
 
-      {/* Reveal Killfeed Banner */}
+      {/* Reveal Killfeed + Shield / Power-Up Banner */}
       {phase === 'reveal' && lastResolution && (
-        <div className="mx-auto mt-3 max-w-md text-center">
+        <div className="mx-auto mt-3 max-w-lg text-center space-y-1.5">
           <div className="inline-block rounded-xl border border-white/15 bg-slate-950/85 px-4 py-2 text-xs font-bold text-white backdrop-blur-md">
             {lastResolution.eliminatedIds.length === 0 ? (
               <span className="text-cyan-300">¡Nadie cayó en esta ronda!</span>
@@ -254,6 +278,30 @@ export function GameHUD() {
               </span>
             )}
           </div>
+
+          {(lastResolution.shieldBrokenIds?.length ?? 0) > 0 && (
+            <div>
+              <span className="inline-block rounded-xl border border-sky-400/50 bg-sky-950/90 px-3.5 py-1 text-[11px] font-black text-sky-200">
+                🛡️ Salvados por Escudo:{' '}
+                {(lastResolution.shieldBrokenIds ?? [])
+                  .map((id) => players[id]?.username ?? id)
+                  .join(', ')}
+              </span>
+            </div>
+          )}
+
+          {(lastResolution.collectedPowerUps?.length ?? 0) > 0 && (
+            <div>
+              <span className="inline-block rounded-xl border border-emerald-400/40 bg-emerald-950/85 px-3.5 py-1 text-[11px] font-bold text-emerald-200">
+                {(lastResolution.collectedPowerUps ?? [])
+                  .map(
+                    (c) =>
+                      `${players[c.userId]?.username ?? 'Piloto'} obtuvo ${POWERUP_CATALOG[c.type].icon} ${POWERUP_CATALOG[c.type].shortLabel}`
+                  )
+                  .join(' · ')}
+              </span>
+            </div>
+          )}
         </div>
       )}
     </div>

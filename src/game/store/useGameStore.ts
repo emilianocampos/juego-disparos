@@ -1,7 +1,8 @@
 'use client';
 
 import { create } from 'zustand';
-import type { RoundResolution } from '@/game/math/raycast';
+import type { ActiveShotBuff, RoundResolution } from '@/game/math/raycast';
+import type { ArenaPowerUp } from '@/game/powerups/powerUpTypes';
 import { audioManager } from '@/game/audio/audioManager';
 
 export type GamePhase =
@@ -23,6 +24,8 @@ export interface ArenaPlayer {
   locked: boolean;
   isBot?: boolean;
   score: number;
+  hasShield?: boolean;
+  activeBuff?: ActiveShotBuff;
 }
 
 export interface GhostPose {
@@ -64,6 +67,7 @@ interface GameState {
   clockOffsetMs: number;
   localPlayerId: string;
   players: Record<string, ArenaPlayer>;
+  powerUps: ArenaPowerUp[];
   ghosts: Record<string, GhostPose>;
   eliminations: EliminationEvent[];
   lastResolution: RoundResolution | null;
@@ -81,6 +85,7 @@ interface GameState {
   setPhase: (phase: GamePhase, phaseEndsAtMs: number) => void;
   setClockOffsetMs: (offsetMs: number) => void;
   setPlayers: (players: Record<string, ArenaPlayer>) => void;
+  setPowerUps: (powerUps: ArenaPowerUp[]) => void;
   snapshotGhosts: () => void;
   applyResolution: (
     resolution: RoundResolution,
@@ -108,6 +113,7 @@ export const useGameStore = create<GameState>((set) => ({
   clockOffsetMs: 0,
   localPlayerId: 'local-player',
   players: {},
+  powerUps: [],
   ghosts: {},
   eliminations: [],
   lastResolution: null,
@@ -199,6 +205,8 @@ export const useGameStore = create<GameState>((set) => ({
 
   setPlayers: (players) => set({ players }),
 
+  setPowerUps: (powerUps) => set({ powerUps }),
+
   snapshotGhosts: () =>
     set((state) => {
       const ghosts: Record<string, GhostPose> = {};
@@ -225,6 +233,24 @@ export const useGameStore = create<GameState>((set) => ({
           };
         }
       }
+
+      // Apply newly shot Shield immediately (shot-enhancing buffs activate at the start of the next round)
+      for (const col of resolution.collectedPowerUps ?? []) {
+        if (col.type === 'shield' && nextPlayers[col.userId]) {
+          nextPlayers[col.userId] = { ...nextPlayers[col.userId], hasShield: true };
+        }
+      }
+
+      // Consume broken shields ("al ser golpeado por un laser no se muera, le queda 1 ultima vida")
+      for (const brokenId of resolution.shieldBrokenIds ?? []) {
+        if (nextPlayers[brokenId]) {
+          nextPlayers[brokenId] = {
+            ...nextPlayers[brokenId],
+            hasShield: false,
+          };
+        }
+      }
+
       const newElims: EliminationEvent[] = [];
       const now = Date.now();
       for (const elimId of resolution.eliminatedIds) {
@@ -233,6 +259,8 @@ export const useGameStore = create<GameState>((set) => ({
           nextPlayers[elimId] = {
             ...victim,
             alive: false,
+            hasShield: false,
+            activeBuff: null,
           };
           newElims.push({
             id: `${state.roundNumber}-${elimId}-${now}`,
@@ -245,11 +273,17 @@ export const useGameStore = create<GameState>((set) => ({
           });
         }
       }
+
       return {
         players: nextPlayers,
         eliminations: [...state.eliminations.slice(-12), ...newElims],
         lastResolution: resolution,
-        cameraShake: resolution.eliminatedIds.length > 0 ? 0.85 : 0.15,
+        cameraShake:
+          resolution.eliminatedIds.length > 0
+            ? 0.85
+            : (resolution.shieldBrokenIds?.length ?? 0) > 0
+              ? 0.45
+              : 0.15,
         slowMoActive: resolution.eliminatedIds.length > 0,
       };
     }),
@@ -271,6 +305,7 @@ export const useGameStore = create<GameState>((set) => ({
       localPlayerId,
       seed,
       players,
+      powerUps: [],
       roundNumber,
       ghosts: {},
       eliminations: [],

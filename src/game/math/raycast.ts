@@ -3,11 +3,23 @@ export interface Vec2 {
   z: number;
 }
 
+export type ActiveShotBuff = 'double_laser' | 'ricochet' | 'radar' | 'overcharge' | null;
+
 export interface PlayerLockInput {
   userId: string;
   x: number;
   z: number;
   angle: number; // radians; dir = (cos(angle), sin(angle)) in XZ plane
+  hasShield?: boolean;
+  activeBuff?: ActiveShotBuff;
+}
+
+export interface PowerUpTargetInput {
+  id: string;
+  type: 'shield' | 'double_laser' | 'ricochet' | 'radar' | 'overcharge';
+  x: number;
+  z: number;
+  radius: number;
 }
 
 export interface RayHitResult {
@@ -17,8 +29,21 @@ export interface RayHitResult {
   angleErrorRad: number;
 }
 
+export interface RicochetSegment {
+  hitX: number;
+  hitZ: number;
+  reflectedAngle: number;
+  firstLegLength: number;
+}
+
 export interface RoundResolution {
   eliminatedIds: string[];
+  shieldBrokenIds?: string[];
+  collectedPowerUps?: Array<{
+    powerUpId: string;
+    type: PowerUpTargetInput['type'];
+    userId: string;
+  }>;
   killsByShooter: Record<string, string[]>;
   hits: Array<{
     shooterId: string;
@@ -26,6 +51,59 @@ export interface RoundResolution {
     distance: number;
   }>;
   accuracyByShooter: Record<string, number>; // smallest angle error in radians toward any rival
+}
+
+export const DOUBLE_LASER_SPREAD_RAD = 0.14; // ~8 degrees each side (16 deg fan)
+
+/**
+ * Computes where a ray starting at `origin` in direction `angle` hits the regular octagon wall
+ * of `circumradius` (rotated by `Math.PI / 8`) and returns the reflected bounce angle.
+ */
+export function computeOctagonRayBounce(
+  origin: Vec2,
+  angle: number,
+  circumradius: number,
+  rotationOffset = Math.PI / 8
+): RicochetSegment | null {
+  const dx = Math.cos(angle);
+  const dz = Math.sin(angle);
+  const apothem = circumradius * Math.cos(Math.PI / 8);
+
+  let bestT = Infinity;
+  let bestNx = 0;
+  let bestNz = 0;
+
+  for (let i = 0; i < 8; i++) {
+    const normalAngle = rotationOffset + (i * Math.PI) / 4 + Math.PI / 8;
+    const nx = Math.cos(normalAngle);
+    const nz = Math.sin(normalAngle);
+    const denom = dx * nx + dz * nz;
+    if (denom > 1e-6) {
+      const num = apothem - (origin.x * nx + origin.z * nz);
+      const t = num / denom;
+      if (t > 0.05 && t < bestT) {
+        bestT = t;
+        bestNx = nx;
+        bestNz = nz;
+      }
+    }
+  }
+
+  if (!Number.isFinite(bestT)) return null;
+
+  const hitX = origin.x + dx * bestT;
+  const hitZ = origin.z + dz * bestT;
+  // Reflect direction vector across wall inward/outward normal: r = d - 2*(d·n)*n
+  const dot = dx * bestNx + dz * bestNz;
+  const rx = dx - 2 * dot * bestNx;
+  const rz = dz - 2 * dot * bestNz;
+
+  return {
+    hitX,
+    hitZ,
+    reflectedAngle: Math.atan2(rz, rx),
+    firstLegLength: bestT,
+  };
 }
 
 /**
@@ -94,46 +172,192 @@ export function rayCircleIntersection(
   };
 }
 
+export interface ResolveRoundOptions {
+  powerUps?: PowerUpTargetInput[];
+  arenaOuterRadius?: number;
+}
+
+interface ActiveRaySegment {
+  origin: Vec2;
+  angle: number;
+  maxRange: number;
+  radiusMult: number;
+}
+
+function buildShooterRaySegments(
+  shooter: PlayerLockInput,
+  maxRange: number,
+  arenaOuterRadius: number
+): ActiveRaySegment[] {
+  const buff = shooter.activeBuff ?? null;
+
+  if (buff === 'double_laser') {
+    return [
+      {
+        origin: { x: shooter.x, z: shooter.z },
+        angle: shooter.angle - DOUBLE_LASER_SPREAD_RAD,
+        maxRange,
+        radiusMult: 1,
+      },
+      {
+        origin: { x: shooter.x, z: shooter.z },
+        angle: shooter.angle + DOUBLE_LASER_SPREAD_RAD,
+        maxRange,
+        radiusMult: 1,
+      },
+    ];
+  }
+
+  if (buff === 'ricochet') {
+    const bounce = computeOctagonRayBounce(
+      { x: shooter.x, z: shooter.z },
+      shooter.angle,
+      arenaOuterRadius
+    );
+    if (bounce) {
+      return [
+        {
+          origin: { x: shooter.x, z: shooter.z },
+          angle: shooter.angle,
+          maxRange: bounce.firstLegLength,
+          radiusMult: 1,
+        },
+        {
+          origin: { x: bounce.hitX, z: bounce.hitZ },
+          angle: bounce.reflectedAngle,
+          maxRange: Math.max(40, maxRange - bounce.firstLegLength),
+          radiusMult: 1,
+        },
+      ];
+    }
+  }
+
+  if (buff === 'overcharge') {
+    return [
+      {
+        origin: { x: shooter.x, z: shooter.z },
+        angle: shooter.angle,
+        maxRange,
+        radiusMult: 2.35,
+      },
+    ];
+  }
+
+  return [
+    {
+      origin: { x: shooter.x, z: shooter.z },
+      angle: shooter.angle,
+      maxRange,
+      radiusMult: 1,
+    },
+  ];
+}
+
 /**
- * Resolves all simultaneous laser shots in a round.
- * A laser penetrates through players so multi-kills and mutual eliminations are possible.
+ * Resolves all simultaneous laser shots AND floating power-up hits in a round.
+ * - Lasers penetrate through players & floating power-ups.
+ * - Supports active buffs: `double_laser` (2 beams), `ricochet` (cage wall bounce), `overcharge` (2.35x wide beam).
+ * - Supports `hasShield`: absorbs lethal laser hits in the round (`shieldBrokenIds`) leaving the player alive with 1 last life!
  */
 export function resolveRoundHits(
   locks: PlayerLockInput[],
   hitboxRadius: number,
-  maxRange = 160
+  maxRange = 160,
+  options?: ResolveRoundOptions
 ): RoundResolution {
+  const powerUps = options?.powerUps ?? [];
+  const arenaOuterRadius = options?.arenaOuterRadius ?? 48;
+
   const eliminatedSet = new Set<string>();
+  const shieldBrokenSet = new Set<string>();
+  const collectedPowerUps: NonNullable<RoundResolution['collectedPowerUps']> = [];
   const killsByShooter: Record<string, string[]> = {};
-  const hits: RoundResolution['hits'] = [];
+  const rawHits: RoundResolution['hits'] = [];
   const accuracyByShooter: Record<string, number> = {};
 
+  const effectiveShield = new Map<string, boolean>();
+  for (const l of locks) {
+    effectiveShield.set(l.userId, Boolean(l.hasShield));
+  }
+
+  const segmentsByShooter = new Map<string, ActiveRaySegment[]>();
+  for (const shooter of locks) {
+    segmentsByShooter.set(
+      shooter.userId,
+      buildShooterRaySegments(shooter, maxRange, arenaOuterRadius)
+    );
+  }
+
+  // Pass 1: Detect floating power-ups shot by players' lasers
+  for (const shooter of locks) {
+    const segments = segmentsByShooter.get(shooter.userId) ?? [];
+    for (const pu of powerUps) {
+      let hitPu = false;
+      for (const seg of segments) {
+        const res = rayCircleIntersection(
+          seg.origin,
+          seg.angle,
+          { x: pu.x, z: pu.z },
+          pu.radius * (seg.radiusMult > 1 ? 1.25 : 1),
+          seg.maxRange
+        );
+        if (res.hit) {
+          hitPu = true;
+          break;
+        }
+      }
+      if (hitPu) {
+        collectedPowerUps.push({
+          powerUpId: pu.id,
+          type: pu.type,
+          userId: shooter.userId,
+        });
+        // Shooting a Shield orb activates your shield immediately!
+        if (pu.type === 'shield') {
+          effectiveShield.set(shooter.userId, true);
+        }
+      }
+    }
+  }
+
+  // Pass 2: Detect player-vs-player laser hits across all active ray segments
   for (const shooter of locks) {
     killsByShooter[shooter.userId] = [];
     let bestAngleError = Math.PI;
+    const segments = segmentsByShooter.get(shooter.userId) ?? [];
 
     for (const target of locks) {
       if (target.userId === shooter.userId) continue;
 
-      const res = rayCircleIntersection(
-        { x: shooter.x, z: shooter.z },
-        shooter.angle,
-        { x: target.x, z: target.z },
-        hitboxRadius,
-        maxRange
-      );
+      let hitTarget = false;
+      let bestHitDist = Infinity;
 
-      if (res.angleErrorRad < bestAngleError) {
-        bestAngleError = res.angleErrorRad;
+      for (const seg of segments) {
+        const res = rayCircleIntersection(
+          seg.origin,
+          seg.angle,
+          { x: target.x, z: target.z },
+          hitboxRadius * seg.radiusMult,
+          seg.maxRange
+        );
+
+        if (res.angleErrorRad < bestAngleError) {
+          bestAngleError = res.angleErrorRad;
+        }
+
+        if (res.hit && res.distance !== null) {
+          hitTarget = true;
+          if (res.distance < bestHitDist) {
+            bestHitDist = res.distance;
+          }
+        }
       }
 
-      if (res.hit && res.distance !== null) {
-        eliminatedSet.add(target.userId);
-        killsByShooter[shooter.userId].push(target.userId);
-        hits.push({
+      if (hitTarget) {
+        rawHits.push({
           shooterId: shooter.userId,
           targetId: target.userId,
-          distance: res.distance,
+          distance: bestHitDist,
         });
       }
     }
@@ -141,10 +365,24 @@ export function resolveRoundHits(
     accuracyByShooter[shooter.userId] = bestAngleError;
   }
 
+  // Pass 3: Apply Shield protection ("al ser golpeado por un laser no se muera, le queda 1 ultima vida")
+  for (const hit of rawHits) {
+    if (effectiveShield.get(hit.targetId)) {
+      shieldBrokenSet.add(hit.targetId);
+    } else {
+      eliminatedSet.add(hit.targetId);
+      if (!killsByShooter[hit.shooterId].includes(hit.targetId)) {
+        killsByShooter[hit.shooterId].push(hit.targetId);
+      }
+    }
+  }
+
   return {
     eliminatedIds: Array.from(eliminatedSet),
+    shieldBrokenIds: Array.from(shieldBrokenSet),
+    collectedPowerUps,
     killsByShooter,
-    hits,
+    hits: rawHits,
     accuracyByShooter,
   };
 }

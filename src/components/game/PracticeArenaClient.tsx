@@ -11,7 +11,8 @@ import { RotateDeviceOverlay } from '@/components/hud/RotateDeviceOverlay';
 import { useGameStore, type ArenaPlayer } from '@/game/store/useGameStore';
 import { GAME_CONSTANTS } from '@/game/constants';
 import { generateSpawnPositions, getActiveRadiusForRound } from '@/game/math/arenaGeometry';
-import { resolveRoundHits } from '@/game/math/raycast';
+import { resolveRoundHits, type ActiveShotBuff } from '@/game/math/raycast';
+import { generateRoundPowerUps } from '@/game/powerups/powerUpTypes';
 import { createBotPlan, stepBotDuringHide, type BotSnapshot } from '@/game/bots/botController';
 
 const PLAYER_COLORS = [
@@ -36,33 +37,49 @@ export function PracticeArenaClient({ username }: { username: string }) {
 
   const botsRef = useRef<BotSnapshot[]>([]);
   const hideStartRef = useRef<number>(0);
+  const earnedBuffsRef = useRef<Record<string, ActiveShotBuff>>({});
 
-  const startRound = useCallback((roundNumber: number, currentPlayers: Record<string, ArenaPlayer>) => {
-    const aliveList = Object.values(currentPlayers).filter((p) => p.alive);
-    const activeR = getActiveRadiusForRound(roundNumber);
-    const spawns = generateSpawnPositions(aliveList.length, activeR, Date.now() + roundNumber);
+  const startRound = useCallback(
+    (
+      roundNumber: number,
+      currentPlayers: Record<string, ArenaPlayer>,
+      earnedBuffs: Record<string, ActiveShotBuff> = {}
+    ) => {
+      const aliveList = Object.values(currentPlayers).filter((p) => p.alive);
+      const activeR = getActiveRadiusForRound(roundNumber);
+      const roundSeed = useGameStore.getState().seed + roundNumber * 131;
+      const spawns = generateSpawnPositions(aliveList.length, activeR, roundSeed);
+      const powerUps = generateRoundPowerUps(roundNumber, activeR, roundSeed);
 
-    const updated: Record<string, ArenaPlayer> = { ...currentPlayers };
-    aliveList.forEach((p, idx) => {
-      updated[p.id] = {
-        ...p,
-        x: spawns[idx].x,
-        z: spawns[idx].z,
-        angle: spawns[idx].angle,
-        locked: false,
-      };
-    });
+      const updated: Record<string, ArenaPlayer> = { ...currentPlayers };
+      aliveList.forEach((p, idx) => {
+        updated[p.id] = {
+          ...p,
+          x: spawns[idx].x,
+          z: spawns[idx].z,
+          angle: spawns[idx].angle,
+          locked: false,
+          // Shield persists until broken; shot buffs activate for 1 round then clear
+          hasShield: Boolean(p.hasShield),
+          activeBuff: earnedBuffs[p.id] ?? null,
+        };
+      });
 
-    useGameStore.setState({
-      roundNumber,
-      players: updated,
-      lastResolution: null,
-      slowMoActive: false,
-    });
+      earnedBuffsRef.current = {};
 
-    const showEnd = Date.now() + GAME_CONSTANTS.SHOW_PHASE_SECONDS * 1000;
-    useGameStore.getState().setPhase('show', showEnd);
-  }, []);
+      useGameStore.setState({
+        roundNumber,
+        players: updated,
+        powerUps,
+        lastResolution: null,
+        slowMoActive: false,
+      });
+
+      const showEnd = Date.now() + GAME_CONSTANTS.SHOW_PHASE_SECONDS * 1000;
+      useGameStore.getState().setPhase('show', showEnd);
+    },
+    []
+  );
 
   const startNewPracticeMatch = useCallback(
     (numBots: number) => {
@@ -209,14 +226,19 @@ export function PracticeArenaClient({ username }: { username: string }) {
         }));
 
         const nextPlayers = { ...state.players };
+        const orbCoords = state.powerUps.map((pu) => ({ x: pu.x, z: pu.z }));
         botsRef.current = botsRef.current.map((bot) => {
+          const botSpeed =
+            GAME_CONSTANTS.PLAYER_SPEED *
+            (nextPlayers[bot.id]?.activeBuff === 'overcharge' ? 1.45 : 1);
           const stepped = stepBotDuringHide(
             bot,
             ghostList,
             dt,
             elapsedHide,
             activeR,
-            GAME_CONSTANTS.PLAYER_SPEED
+            botSpeed,
+            orbCoords
           );
           if (nextPlayers[stepped.id]) {
             nextPlayers[stepped.id] = {
@@ -236,14 +258,28 @@ export function PracticeArenaClient({ username }: { username: string }) {
         const allLocked = alive.every((p) => p.locked);
 
         if (allLocked || nowMs >= state.phaseEndsAtMs) {
-          // Resolve round hits!
+          // Resolve round hits + floating power-ups + shields!
           const locks = alive.map((p) => ({
             userId: p.id,
             x: p.x,
             z: p.z,
             angle: p.angle,
+            hasShield: p.hasShield,
+            activeBuff: p.activeBuff ?? null,
           }));
-          const resolution = resolveRoundHits(locks, GAME_CONSTANTS.HITBOX_RADIUS);
+          const resolution = resolveRoundHits(locks, GAME_CONSTANTS.HITBOX_RADIUS, 160, {
+            powerUps: state.powerUps,
+            arenaOuterRadius: GAME_CONSTANTS.ARENA_OUTER_RADIUS,
+          });
+
+          const nextBuffs: Record<string, ActiveShotBuff> = {};
+          for (const col of resolution.collectedPowerUps ?? []) {
+            if (col.type !== 'shield') {
+              nextBuffs[col.userId] = col.type;
+            }
+          }
+          earnedBuffsRef.current = nextBuffs;
+
           useGameStore.getState().applyResolution(resolution, locks);
           useGameStore
             .getState()
@@ -258,7 +294,7 @@ export function PracticeArenaClient({ username }: { username: string }) {
           const winner = aliveAfter.length === 1 ? aliveAfter[0].id : null;
           state.setMatchEnded(winner, aliveAfter.length === 0);
         } else {
-          startRound(state.roundNumber + 1, state.players);
+          startRound(state.roundNumber + 1, state.players, earnedBuffsRef.current);
         }
       }
     }, 50);

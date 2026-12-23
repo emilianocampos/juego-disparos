@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { OctagonCage } from '@/game/scene/OctagonCage';
 import { OctagonFloor } from '@/game/scene/OctagonFloor';
 import { PlayerAvatar } from '@/game/scene/PlayerAvatar';
+import { PowerUpOrbs } from '@/game/scene/PowerUpOrbs';
 import { ExplosionSystem } from '@/game/scene/ExplosionSystem';
 import { CameraRig } from '@/game/scene/CameraRig';
 import { EnvironmentSky } from '@/game/scene/EnvironmentSky';
@@ -135,7 +136,9 @@ function LocalMovementController({ onPlayerFall }: { onPlayerFall?: () => void }
     const mag = Math.hypot(mx, mz);
     if (mag > 0.05) {
       const norm = Math.min(1, mag);
-      const speed = GAME_CONSTANTS.PLAYER_SPEED * (state.phase === 'show' ? 0.55 : 1);
+      const speedMult = me.activeBuff === 'overcharge' ? 1.45 : 1;
+      const speed =
+        GAME_CONSTANTS.PLAYER_SPEED * speedMult * (state.phase === 'show' ? 0.55 : 1);
       // Clamp only to outer cage wall so players can actually fall off missing floor rings!
       const next = clampPointToOctagon(
         me.x + (mx / mag) * norm * speed * dt,
@@ -183,12 +186,20 @@ function ArenaSceneContent({
   const phase = useGameStore((s) => s.phase);
   const localPlayerId = useGameStore((s) => s.localPlayerId);
   const players = useGameStore((s) => s.players);
+  const powerUps = useGameStore((s) => s.powerUps);
   const ghosts = useGameStore((s) => s.ghosts);
   const eliminations = useGameStore((s) => s.eliminations);
+  const lastResolution = useGameStore((s) => s.lastResolution);
   const slowMoActive = useGameStore((s) => s.slowMoActive);
   const bloomEnabled = useSettingsStore((s) => s.bloomEnabled);
 
   const livingPlayers = Object.values(players).filter((p) => p.alive);
+  const localPlayer = players[localPlayerId];
+  const localHasRadar = Boolean(localPlayer?.alive && localPlayer?.activeBuff === 'radar');
+  const shieldBrokenSet = new Set(lastResolution?.shieldBrokenIds ?? []);
+  const collectedOrbSet = new Set(
+    (lastResolution?.collectedPowerUps ?? []).map((c) => c.powerUpId)
+  );
 
   return (
     <>
@@ -210,6 +221,12 @@ function ArenaSceneContent({
         </Physics>
       </Suspense>
 
+      <PowerUpOrbs
+        powerUps={powerUps}
+        phase={phase}
+        collectedIds={phase === 'reveal' ? collectedOrbSet : new Set()}
+      />
+
       {Object.values(players).map((player) => (
         <PlayerAvatar
           key={player.id}
@@ -217,6 +234,8 @@ function ArenaSceneContent({
           isLocal={player.id === localPlayerId}
           phase={phase}
           ghost={ghosts[player.id]}
+          localHasRadar={localHasRadar}
+          shieldWasBroken={shieldBrokenSet.has(player.id)}
         />
       ))}
 

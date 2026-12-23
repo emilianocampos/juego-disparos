@@ -68,7 +68,8 @@ export async function POST(request: Request) {
     const spawn = round.floor_state?.spawns?.[user.id];
     if (spawn) {
       const movedDist = Math.hypot(x - spawn.x, z - spawn.z);
-      if (movedDist > 13.5 * 18) {
+      // Account for Overcharge (+45% movement speed) buff + latency margin
+      if (movedDist > 13.5 * 1.5 * 18) {
         return NextResponse.json(
           { error: 'Movimiento fuera de rango plausible' },
           { status: 400 }

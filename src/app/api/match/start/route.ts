@@ -5,6 +5,10 @@ import {
   generateSpawnPositions,
   getActiveRadiusForRound,
 } from '@/game/math/arenaGeometry';
+import {
+  generateRoundPowerUps,
+  type PlayerPowerState,
+} from '@/game/powerups/powerUpTypes';
 
 export async function POST(request: Request) {
   try {
@@ -97,9 +101,12 @@ export async function POST(request: Request) {
 
     const activeRadius = getActiveRadiusForRound(1);
     const spawnList = generateSpawnPositions(players.length, activeRadius, seed);
+    const powerUps = generateRoundPowerUps(1, activeRadius, seed);
     const spawns: Record<string, { x: number; z: number; angle: number }> = {};
+    const playerBuffs: Record<string, PlayerPowerState> = {};
     players.forEach((p, idx) => {
       spawns[p.user_id] = spawnList[idx];
+      playerBuffs[p.user_id] = { hasShield: false, activeBuff: null };
     });
 
     const { data: round, error: roundErr } = await admin
@@ -113,6 +120,8 @@ export async function POST(request: Request) {
         floor_state: {
           activeRadius,
           spawns,
+          powerUps,
+          playerBuffs,
           showEndsAtMs,
           hideEndsAtMs,
         },
@@ -132,6 +141,8 @@ export async function POST(request: Request) {
       seed,
       activeRadius,
       spawns,
+      powerUps,
+      playerBuffs,
       showEndsAtMs,
       hideEndsAtMs,
     });

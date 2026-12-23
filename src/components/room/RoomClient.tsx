@@ -24,6 +24,7 @@ import { RotateDeviceOverlay } from '@/components/hud/RotateDeviceOverlay';
 import { useGameStore, type ArenaPlayer } from '@/game/store/useGameStore';
 import type { Profile, Room } from '@/lib/supabase/types';
 import type { RoundResolution } from '@/game/math/raycast';
+import type { ArenaPowerUp, PlayerPowerState } from '@/game/powerups/powerUpTypes';
 import type { RankedOutcomeSummary } from '@/lib/game/finalizeMatchServer';
 
 const PLAYER_COLORS = [
@@ -73,6 +74,8 @@ interface NextRoundPayload {
   seed: number;
   activeRadius: number;
   spawns: Record<string, { x: number; z: number; angle: number }>;
+  powerUps?: ArenaPowerUp[];
+  playerBuffs?: Record<string, PlayerPowerState>;
   showEndsAtMs: number;
   hideEndsAtMs: number;
 }
@@ -152,6 +155,7 @@ export function RoomClient({
       memberList.forEach((m, idx) => {
         const spawn = payload.spawns[m.user_id];
         const prev = existing[m.user_id];
+        const buffState = payload.playerBuffs?.[m.user_id];
         nextPlayers[m.user_id] = {
           id: m.user_id,
           username: m.profile?.username ?? 'Piloto',
@@ -162,6 +166,8 @@ export function RoomClient({
           alive: Boolean(spawn),
           locked: false,
           score: m.score_in_match,
+          hasShield: Boolean(buffState?.hasShield),
+          activeBuff: buffState?.activeBuff ?? null,
         };
       });
 
@@ -173,11 +179,13 @@ export function RoomClient({
           players: nextPlayers,
           roundNumber: 1,
         });
+        useGameStore.getState().setPowerUps(payload.powerUps ?? []);
       } else {
         useGameStore.setState({
           roundNumber: payload.roundNumber,
           seed: payload.seed,
           players: nextPlayers,
+          powerUps: payload.powerUps ?? [],
           lastResolution: null,
           slowMoActive: false,
         });
@@ -354,6 +362,8 @@ export function RoomClient({
                 seed: data.latestRound.seed,
                 activeRadius: fs.activeRadius,
                 spawns: fs.spawns,
+                powerUps: fs.powerUps,
+                playerBuffs: fs.playerBuffs,
                 showEndsAtMs: fs.showEndsAtMs,
                 hideEndsAtMs: fs.hideEndsAtMs,
               },

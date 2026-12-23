@@ -9,14 +9,23 @@ interface LaserBeamProps {
   color: string;
   firing?: boolean;
   opacity?: number;
+  lengthOverride?: number;
+  thicknessMultiplier?: number;
+  originOffset?: [number, number, number];
 }
 
 /**
  * Animated emissive laser sight / beam extending forward along +X.
- * When `firing` turns true (REVEAL), plays a high-energy discharge burst:
- * beam rapidly extends, flashes wide, then pulses and narrows.
+ * Supports custom length (for ricochet wall bounces) and thickness (for Overcharge Mega-Laser).
  */
-export function LaserBeam({ color, firing = false, opacity = 0.85 }: LaserBeamProps) {
+export function LaserBeam({
+  color,
+  firing = false,
+  opacity = 0.85,
+  lengthOverride,
+  thicknessMultiplier = 1,
+  originOffset = [0.62, 0.85, 0],
+}: LaserBeamProps) {
   const coreRef = useRef<THREE.Mesh>(null);
   const glowRef = useRef<THREE.Mesh>(null);
   const flashLightRef = useRef<THREE.PointLight>(null);
@@ -24,7 +33,7 @@ export function LaserBeam({ color, firing = false, opacity = 0.85 }: LaserBeamPr
   const fireAgeRef = useRef(0);
   const wasFiringRef = useRef(false);
 
-  const length = GAME_CONSTANTS.LASER_LENGTH;
+  const length = lengthOverride ?? GAME_CONSTANTS.LASER_LENGTH;
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -78,11 +87,11 @@ export function LaserBeam({ color, firing = false, opacity = 0.85 }: LaserBeamPr
     }
   });
 
-  const coreRadius = firing ? 0.07 : 0.026;
-  const glowRadius = firing ? 0.2 : 0.075;
+  const coreRadius = (firing ? 0.07 : 0.026) * thicknessMultiplier;
+  const glowRadius = (firing ? 0.2 : 0.075) * thicknessMultiplier;
 
   return (
-    <group position={[0.62, 0.85, 0]}>
+    <group position={originOffset}>
       {/* Muzzle flash star burst + dynamic point light */}
       <mesh ref={muzzleRef} position={[0.04, 0, 0]} visible={false}>
         <octahedronGeometry args={[0.24, 0]} />

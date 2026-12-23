@@ -5,7 +5,13 @@ import {
   generateSpawnPositions,
   getActiveRadiusForRound,
 } from '@/game/math/arenaGeometry';
+import { GAME_CONSTANTS } from '@/game/constants';
 import { resolveRoundHits, type PlayerLockInput } from '@/game/math/raycast';
+import {
+  generateRoundPowerUps,
+  type ArenaPowerUp,
+  type PlayerPowerState,
+} from '@/game/powerups/powerUpTypes';
 import { finalizeMatchOnServer } from '@/lib/game/finalizeMatchServer';
 
 export async function POST(request: Request) {
@@ -81,9 +87,22 @@ export async function POST(request: Request) {
       }
     }
 
-    const allLocks = Array.from(lockMap.values());
+    const roundPowerUps = (round.floor_state?.powerUps ?? []) as ArenaPowerUp[];
+    const prevPlayerBuffs = (round.floor_state?.playerBuffs ?? {}) as Record<
+      string,
+      PlayerPowerState
+    >;
+
+    const allLocks = Array.from(lockMap.values()).map((l) => ({
+      ...l,
+      hasShield: Boolean(prevPlayerBuffs[l.userId]?.hasShield),
+      activeBuff: prevPlayerBuffs[l.userId]?.activeBuff ?? null,
+    }));
     const hitboxRadius = Number(room?.settings?.hitboxRadius ?? 0.65);
-    const resolution = resolveRoundHits(allLocks, hitboxRadius);
+    const resolution = resolveRoundHits(allLocks, hitboxRadius, 160, {
+      powerUps: roundPowerUps,
+      arenaOuterRadius: GAME_CONSTANTS.ARENA_OUTER_RADIUS,
+    });
 
     // Atomic guard against duplicate resolution
     const { data: updatedRound } = await admin
@@ -170,10 +189,33 @@ export async function POST(request: Request) {
       nextActiveRadius,
       nextSeed
     );
+    const nextPowerUps = generateRoundPowerUps(
+      nextRoundNumber,
+      nextActiveRadius,
+      nextSeed
+    );
     const nextSpawns: Record<string, { x: number; z: number; angle: number }> = {};
+    const nextPlayerBuffs: Record<string, PlayerPowerState> = {};
+
+    const brokenSet = new Set(resolution.shieldBrokenIds ?? []);
     survivors.forEach((id, idx) => {
       nextSpawns[id] = nextSpawnList[idx];
+      nextPlayerBuffs[id] = {
+        hasShield: Boolean(prevPlayerBuffs[id]?.hasShield) && !brokenSet.has(id),
+        activeBuff: null,
+      };
     });
+
+    for (const col of resolution.collectedPowerUps ?? []) {
+      if (!nextPlayerBuffs[col.userId]) continue;
+      if (col.type === 'shield') {
+        if (!brokenSet.has(col.userId)) {
+          nextPlayerBuffs[col.userId].hasShield = true;
+        }
+      } else {
+        nextPlayerBuffs[col.userId].activeBuff = col.type;
+      }
+    }
 
     const showSeconds = Number(room?.settings?.showSeconds ?? 4);
     const hideSeconds = Number(room?.settings?.hideSeconds ?? 12);
@@ -191,6 +233,8 @@ export async function POST(request: Request) {
         floor_state: {
           activeRadius: nextActiveRadius,
           spawns: nextSpawns,
+          powerUps: nextPowerUps,
+          playerBuffs: nextPlayerBuffs,
           showEndsAtMs: nextShowEndsAtMs,
           hideEndsAtMs: nextHideEndsAtMs,
         },
@@ -212,6 +256,8 @@ export async function POST(request: Request) {
         seed: nextSeed,
         activeRadius: nextActiveRadius,
         spawns: nextSpawns,
+        powerUps: nextPowerUps,
+        playerBuffs: nextPlayerBuffs,
         showEndsAtMs: nextShowEndsAtMs,
         hideEndsAtMs: nextHideEndsAtMs,
       },

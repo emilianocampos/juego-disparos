@@ -5,6 +5,12 @@ import { useFrame } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import * as THREE from 'three';
 import { LaserBeam } from '@/game/scene/LaserBeam';
+import { GAME_CONSTANTS } from '@/game/constants';
+import {
+  computeOctagonRayBounce,
+  DOUBLE_LASER_SPREAD_RAD,
+} from '@/game/math/raycast';
+import { POWERUP_CATALOG } from '@/game/powerups/powerUpTypes';
 import type { ArenaPlayer, GamePhase, GhostPose } from '@/game/store/useGameStore';
 
 interface PlayerAvatarProps {
@@ -12,14 +18,24 @@ interface PlayerAvatarProps {
   isLocal: boolean;
   phase: GamePhase;
   ghost?: GhostPose;
+  localHasRadar?: boolean;
+  shieldWasBroken?: boolean;
 }
 
-export function PlayerAvatar({ player, isLocal, phase, ghost }: PlayerAvatarProps) {
+export function PlayerAvatar({
+  player,
+  isLocal,
+  phase,
+  ghost,
+  localHasRadar = false,
+  shieldWasBroken = false,
+}: PlayerAvatarProps) {
   const leftLegRef = useRef<THREE.Group>(null);
   const rightLegRef = useRef<THREE.Group>(null);
   const upperBodyRef = useRef<THREE.Group>(null);
   const pistolRef = useRef<THREE.Group>(null);
   const lockRingRef = useRef<THREE.Mesh>(null);
+  const shieldDomeRef = useRef<THREE.Mesh>(null);
   const prevPosRef = useRef({ x: player.x, z: player.z });
   const walkPhaseRef = useRef(0);
   const recoilRef = useRef(0);
@@ -91,7 +107,22 @@ export function PlayerAvatar({ player, isLocal, phase, ghost }: PlayerAvatarProp
         lockRingRef.current.visible = false;
       }
     }
+    if (shieldDomeRef.current) {
+      shieldDomeRef.current.rotation.y += dt * 1.4;
+      shieldDomeRef.current.rotation.x += dt * 0.6;
+    }
   });
+
+  const ricochetData =
+    showLaser && player.activeBuff === 'ricochet'
+      ? computeOctagonRayBounce(
+          { x: player.x, z: player.z },
+          player.angle,
+          GAME_CONSTANTS.ARENA_OUTER_RADIUS
+        )
+      : null;
+
+  const activeBuffMeta = player.activeBuff ? POWERUP_CATALOG[player.activeBuff] : null;
 
   return (
     <>
@@ -227,24 +258,134 @@ export function PlayerAvatar({ player, isLocal, phase, ghost }: PlayerAvatarProp
             </group>
           </group>
 
-          {/* Laser beam originating from pistol muzzle */}
-          {showLaser && (
-            <group position={[0.2, 0.08, 0.08]}>
-              <LaserBeam
-                color={player.color}
-                firing={phase === 'reveal'}
-                opacity={phase === 'reveal' ? 1 : 0.78}
-              />
+          {/* Active Energy Shield Forcefield Dome */}
+          {player.hasShield && (
+            <group position={[0, 0.88, 0]}>
+              <mesh ref={shieldDomeRef}>
+                <icosahedronGeometry args={[0.92, 1]} />
+                <meshBasicMaterial
+                  color="#38bdf8"
+                  wireframe
+                  transparent
+                  opacity={0.42}
+                  toneMapped={false}
+                />
+              </mesh>
+              <mesh>
+                <sphereGeometry args={[0.88, 16, 16]} />
+                <meshBasicMaterial
+                  color="#0ea5e9"
+                  transparent
+                  opacity={0.14}
+                  toneMapped={false}
+                  depthWrite={false}
+                />
+              </mesh>
             </group>
           )}
 
-          {/* Compact floating name tag */}
-          <Html position={[0, 1.92, 0]} center distanceFactor={16} style={{ pointerEvents: 'none' }}>
+          {/* Shield broken alert during REVEAL */}
+          {phase === 'reveal' && shieldWasBroken && (
+            <Html position={[0, 2.55, 0]} center style={{ pointerEvents: 'none' }}>
+              <div className="animate-bounce whitespace-nowrap rounded-lg border border-cyan-300 bg-sky-600/95 px-2.5 py-0.5 text-[11px] font-black tracking-wider text-white shadow-[0_0_20px_rgba(56,189,248,0.85)]">
+                🛡️ ¡ESCUDO SALVÓ SU VIDA!
+              </div>
+            </Html>
+          )}
+
+          {/* Laser beam(s) originating from pistol muzzle */}
+          {showLaser && (
+            <group position={[0.2, 0.08, 0.08]}>
+              {player.activeBuff === 'double_laser' ? (
+                <>
+                  <group rotation={[0, DOUBLE_LASER_SPREAD_RAD, 0]}>
+                    <LaserBeam
+                      color={player.color}
+                      firing={phase === 'reveal'}
+                      opacity={phase === 'reveal' ? 1 : 0.78}
+                    />
+                  </group>
+                  <group rotation={[0, -DOUBLE_LASER_SPREAD_RAD, 0]}>
+                    <LaserBeam
+                      color={player.color}
+                      firing={phase === 'reveal'}
+                      opacity={phase === 'reveal' ? 1 : 0.78}
+                    />
+                  </group>
+                </>
+              ) : player.activeBuff === 'ricochet' && ricochetData ? (
+                <LaserBeam
+                  color="#10b981"
+                  firing={phase === 'reveal'}
+                  opacity={phase === 'reveal' ? 1 : 0.85}
+                  lengthOverride={Math.max(1, ricochetData.firstLegLength - 0.75)}
+                />
+              ) : player.activeBuff === 'overcharge' ? (
+                <LaserBeam
+                  color="#c084fc"
+                  firing={phase === 'reveal'}
+                  opacity={phase === 'reveal' ? 1 : 0.88}
+                  thicknessMultiplier={2.35}
+                />
+              ) : (
+                <LaserBeam
+                  color={player.color}
+                  firing={phase === 'reveal'}
+                  opacity={phase === 'reveal' ? 1 : 0.78}
+                />
+              )}
+            </group>
+          )}
+
+          {/* Compact floating name tag + active buff icon */}
+          <Html position={[0, 1.92, 0]} center distanceFactor={22} style={{ pointerEvents: 'none' }}>
             <div className="whitespace-nowrap rounded-md border border-white/15 bg-slate-950/80 px-2 py-0.5 text-[10px] font-bold text-white shadow">
+              {player.hasShield && <span className="mr-1">🛡️</span>}
+              {activeBuffMeta && <span className="mr-1">{activeBuffMeta.icon}</span>}
               {player.username}
               {player.locked && phase === 'hide' && (
                 <span className="ml-1 text-amber-300">LOCK</span>
               )}
+            </div>
+          </Html>
+        </group>
+      )}
+
+      {/* World-space reflected bounce beam when Ricochet buff is active */}
+      {showLaser && player.activeBuff === 'ricochet' && ricochetData && (
+        <group
+          position={[ricochetData.hitX, 0.93, ricochetData.hitZ]}
+          rotation={[0, -ricochetData.reflectedAngle, 0]}
+        >
+          <mesh>
+            <sphereGeometry args={[0.24, 10, 10]} />
+            <meshBasicMaterial color="#34d399" toneMapped={false} />
+          </mesh>
+          <LaserBeam
+            color="#10b981"
+            firing={phase === 'reveal'}
+            opacity={phase === 'reveal' ? 1 : 0.78}
+            originOffset={[0, 0, 0]}
+          />
+        </group>
+      )}
+
+      {/* Thermal Radar Live Ping during HIDE (when local player holds Radar buff!) */}
+      {!isLocal && player.alive && phase === 'hide' && localHasRadar && (
+        <group position={[player.x, 0.06, player.z]}>
+          <mesh rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[0.45, 0.78, 24]} />
+            <meshBasicMaterial
+              color="#facc15"
+              transparent
+              opacity={0.75}
+              toneMapped={false}
+              depthWrite={false}
+            />
+          </mesh>
+          <Html position={[0, 1.35, 0]} center distanceFactor={24} style={{ pointerEvents: 'none' }}>
+            <div className="animate-pulse whitespace-nowrap rounded-md border border-amber-400/80 bg-amber-500/25 px-1.5 py-0.5 text-[9px] font-black text-amber-200">
+              📡 {player.username}
             </div>
           </Html>
         </group>
