@@ -17,11 +17,18 @@ export async function updateSession(request: NextRequest) {
 
   const supabase = createServerClient(url, anonKey, {
     cookies: {
+      encode: 'tokens-only',
       getAll() {
         return request.cookies.getAll();
       },
       setAll(cookiesToSet) {
-        cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
+        cookiesToSet.forEach(({ name, value }) => {
+          if (value) {
+            request.cookies.set(name, value);
+          } else {
+            request.cookies.delete(name);
+          }
+        });
         supabaseResponse = NextResponse.next({ request });
         cookiesToSet.forEach(({ name, value, options }) =>
           supabaseResponse.cookies.set(name, value, options)

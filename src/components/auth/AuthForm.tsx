@@ -73,6 +73,14 @@ export function AuthForm() {
     setError(null);
     setGoogleLoading(true);
     try {
+      // Clear any stale chunked auth/verifier cookies before starting a fresh OAuth PKCE flow (prevents HTTP 431)
+      document.cookie.split(';').forEach((raw) => {
+        const name = raw.split('=')[0]?.trim();
+        if (name && name.startsWith('sb-')) {
+          document.cookie = `${name}=; path=/; max-age=0`;
+        }
+      });
+
       const supabase = createClient();
       const origin = window.location.origin;
       const { error: oauthError } = await supabase.auth.signInWithOAuth({

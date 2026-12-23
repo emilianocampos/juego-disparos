@@ -1,3 +1,4 @@
+import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 
@@ -11,6 +12,18 @@ export async function GET(request: Request) {
     const { error } = await supabase.auth.exchangeCodeForSession(code);
 
     if (!error) {
+      // Purge any leftover PKCE verifier cookies from previous OAuth attempts to keep headers tiny
+      try {
+        const cookieStore = await cookies();
+        for (const c of cookieStore.getAll()) {
+          if (c.name.includes('code-verifier')) {
+            cookieStore.set(c.name, '', { path: '/', maxAge: 0 });
+          }
+        }
+      } catch {
+        // Ignore cookie cleanup errors
+      }
+
       const {
         data: { user },
       } = await supabase.auth.getUser();

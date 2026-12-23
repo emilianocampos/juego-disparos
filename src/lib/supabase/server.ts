@@ -16,6 +16,7 @@ export async function createClient() {
 
   return createServerClient(url, anonKey, {
     cookies: {
+      encode: 'tokens-only',
       getAll() {
         return cookieStore.getAll();
       },

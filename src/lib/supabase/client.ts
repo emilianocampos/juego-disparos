@@ -19,5 +19,9 @@ export function getSupabaseEnv() {
 
 export function createClient() {
   const { url, anonKey } = getSupabaseEnv();
-  return createBrowserClient(url, anonKey);
+  return createBrowserClient(url, anonKey, {
+    cookies: {
+      encode: 'tokens-only',
+    },
+  });
 }
