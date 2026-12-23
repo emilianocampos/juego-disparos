@@ -37,7 +37,7 @@ export function rayCircleIntersection(
   angle: number,
   target: Vec2,
   radius: number,
-  maxRange = 40
+  maxRange = 80
 ): RayHitResult {
   const dx = Math.cos(angle);
   const dz = Math.sin(angle);
@@ -101,7 +101,7 @@ export function rayCircleIntersection(
 export function resolveRoundHits(
   locks: PlayerLockInput[],
   hitboxRadius: number,
-  maxRange = 40
+  maxRange = 80
 ): RoundResolution {
   const eliminatedSet = new Set<string>();
   const killsByShooter: Record<string, string[]> = {};

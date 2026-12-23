@@ -21,7 +21,7 @@ export function createBotPlan(
   hideSeconds: number
 ): BotSnapshot {
   const moveAngle = Math.random() * Math.PI * 2;
-  const moveDist = Math.min(activeRadius * 0.45, 1.6 + Math.random() * 2.4);
+  const moveDist = Math.min(activeRadius * 0.45, 3.2 + Math.random() * 4.8);
   const clamped = clampPointToOctagon(
     startX + Math.cos(moveAngle) * moveDist,
     startZ + Math.sin(moveAngle) * moveDist,

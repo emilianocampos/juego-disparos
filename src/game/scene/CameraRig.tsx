@@ -5,6 +5,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useGameStore } from '@/game/store/useGameStore';
 import { getActiveRadiusForRound } from '@/game/math/arenaGeometry';
+import { GAME_CONSTANTS } from '@/game/constants';
 
 const targetPos = new THREE.Vector3();
 const targetLook = new THREE.Vector3();
@@ -27,7 +28,7 @@ export function CameraRig() {
     }
 
     const activeRadius = getActiveRadiusForRound(state.roundNumber);
-    const zoomScale = Math.max(0.55, activeRadius / 12);
+    const zoomScale = Math.max(0.45, activeRadius / GAME_CONSTANTS.ARENA_OUTER_RADIUS);
 
     if (state.phase === 'reveal') {
       revealAngleRef.current += dt * 0.75;
@@ -40,8 +41,8 @@ export function CameraRig() {
 
       if (isFreshElim && latestElim) {
         // Cinematic zoom-in onto the character dying!
-        const closeR = 6.2;
-        const closeY = 5.2;
+        const closeR = 6.8;
+        const closeY = 5.6;
         targetPos.set(
           latestElim.x + Math.sin(revealAngleRef.current) * closeR,
           closeY,
@@ -49,8 +50,8 @@ export function CameraRig() {
         );
         targetLook.set(latestElim.x, 0.85, latestElim.z);
       } else {
-        const orbitR = 13.5 * zoomScale + 4;
-        const orbitY = 12.5 * zoomScale + 3;
+        const orbitR = 26 * zoomScale + 6;
+        const orbitY = 23 * zoomScale + 5;
         targetPos.set(
           Math.sin(revealAngleRef.current) * orbitR,
           orbitY,
@@ -61,15 +62,15 @@ export function CameraRig() {
     } else {
       revealAngleRef.current = 0;
       const me = state.players[state.localPlayerId];
-      const focusX = me && me.alive ? me.x * 0.22 : 0;
-      const focusZ = me && me.alive ? me.z * 0.22 : 0;
+      const focusX = me && me.alive ? me.x * 0.32 : 0;
+      const focusZ = me && me.alive ? me.z * 0.32 : 0;
 
       targetPos.set(
         focusX,
-        16.5 * zoomScale + 4.5,
-        focusZ + 14.5 * zoomScale + 3.5
+        30 * zoomScale + 6,
+        focusZ + 27 * zoomScale + 5
       );
-      targetLook.set(focusX * 0.5, 0, focusZ * 0.5);
+      targetLook.set(focusX * 0.65, 0, focusZ * 0.65);
     }
 
     camera.position.lerp(targetPos, 1 - Math.exp(-5.5 * rawDelta));
