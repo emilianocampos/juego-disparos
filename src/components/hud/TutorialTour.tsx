@@ -82,9 +82,9 @@ export function TutorialTour({ active, onComplete }: TutorialTourProps) {
         {
           element: '#hud-phase',
           popover: {
-            title: '1. Fases SHOW → HIDE → REVEAL',
+            title: '1. Fases VISIBLE → OCULTO → REVELACIÓN',
             description:
-              'En SHOW (4 s) ves a todos los rivales y sus láseres. En HIDE (12 s) desaparecen y solo queda un fantasma tenue de su última posición.',
+              'En VISIBLE (4 s) ves a todos los rivales y sus láseres. En OCULTO (7 s) desaparecen y solo queda un fantasma tenue de su última posición.',
             side: 'bottom',
             align: 'center',
           },
@@ -104,7 +104,7 @@ export function TutorialTour({ active, onComplete }: TutorialTourProps) {
           popover: {
             title: '3. Fijá tu disparo',
             description:
-              'Tocá DISPARAR (o Click / Espacio) durante HIDE para bloquear tu posición y ángulo. Cuando todos disparan o termina el tiempo, se ejecuta REVEAL.',
+              'Tocá DISPARAR (o Click / Espacio) durante la fase OCULTO para bloquear tu posición y ángulo. Cuando todos disparan o termina el tiempo, comienza la REVELACIÓN.',
             side: 'top',
             align: 'end',
           },

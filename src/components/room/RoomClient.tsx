@@ -27,6 +27,7 @@ import type { Profile, Room } from '@/lib/supabase/types';
 import type { RoundResolution } from '@/game/math/raycast';
 import type { ArenaPowerUp, PlayerPowerState } from '@/game/powerups/powerUpTypes';
 import type { RankedOutcomeSummary } from '@/lib/game/finalizeMatchServer';
+import type { MatchCoinAwardSummary } from '@/lib/game/walletServer';
 
 const PLAYER_COLORS = [
   '#00E5FF',
@@ -57,6 +58,8 @@ export interface RoomMember {
   is_ready: boolean;
   is_alive: boolean;
   score_in_match: number;
+  skinId?: string;
+  hatId?: string;
   profile: {
     username: string | null;
     avatar: string | null;
@@ -94,6 +97,7 @@ export function RoomClient({
   const [togglingReady, setTogglingReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [myRankedOutcome, setMyRankedOutcome] = useState<RankedOutcomeSummary | null>(null);
+  const [myCoinReward, setMyCoinReward] = useState<MatchCoinAwardSummary | null>(null);
   const [lobbyOnlineUsers, setLobbyOnlineUsers] = useState<
     Array<{ userId: string; username: string; avatar: string | null }>
   >([]);
@@ -114,11 +118,19 @@ export function RoomClient({
   const hideEndsAtRef = useRef<number>(0);
   const pendingNextRoundRef = useRef<NextRoundPayload | null>(null);
   const resolveRequestedRef = useRef<string | null>(null);
+  const channelRef = useRef<ReturnType<ReturnType<typeof createClient>['channel']> | null>(null);
+  const lastBroadcastPoseRef = useRef<{
+    roundNumber: number;
+    x: number;
+    z: number;
+    angle: number;
+  }>({ roundNumber: -1, x: 0, z: 0, angle: 0 });
 
   const isHost = room.host_id === currentUser.id;
   const myMember = members.find((m) => m.user_id === currentUser.id);
   const readyCount = members.filter((m) => m.is_ready).length;
-  const allReady = members.length >= 2 && readyCount === members.length;
+  const minPlayersToStart = room.is_ranked ? Math.max(3, room.max_players) : 2;
+  const allReady = members.length >= minPlayersToStart && readyCount === members.length;
   const autoStartTriggeredRef = useRef(false);
 
   // Reset global game store when entering a lobby room or leaving the page
@@ -173,6 +185,8 @@ export function RoomClient({
           score: m.score_in_match,
           hasShield: Boolean(buffState?.hasShield),
           activeBuff: buffState?.activeBuff ?? null,
+          skinId: m.skinId ?? prev?.skinId,
+          hatId: m.hatId ?? prev?.hatId,
         };
       });
 
@@ -233,8 +247,12 @@ export function RoomClient({
   useEffect(() => {
     const supabase = createClient();
     const channel = supabase.channel(`room:${room.id}`, {
-      config: { presence: { key: currentUser.id } },
+      config: {
+        presence: { key: currentUser.id },
+        broadcast: { self: false, ack: false },
+      },
     });
+    channelRef.current = channel;
 
     channel
       .on('presence', { event: 'sync' }, () => {
@@ -262,6 +280,27 @@ export function RoomClient({
         const latestMembers = await refreshMembers();
         setRoom((prev) => ({ ...prev, status: 'playing' }));
         applyRoundStart(payload as NextRoundPayload, payload.serverNowMs, latestMembers);
+      })
+      .on('broadcast', { event: 'show_move' }, ({ payload }) => {
+        const state = useGameStore.getState();
+        // Strict anti-cheat & visibility rule: ONLY apply real-time rival movements during VISIBLE ('show')!
+        // As soon as VISIBLE ends ('hide'), rivals freeze into their last-seen ghost and become invisible.
+        if (state.phase !== 'show') return;
+        const uid = payload?.userId as string | undefined;
+        if (!uid || uid === currentUser.id) return;
+        if (
+          typeof payload?.roundNumber === 'number' &&
+          payload.roundNumber !== state.roundNumber
+        ) {
+          return;
+        }
+        const nx = Number(payload?.x);
+        const nz = Number(payload?.z);
+        const na = Number(payload?.angle);
+        if (!Number.isFinite(nx) || !Number.isFinite(nz) || !Number.isFinite(na)) {
+          return;
+        }
+        state.updateRemotePose(uid, nx, nz, na);
       })
       .on('broadcast', { event: 'player_locked' }, ({ payload }) => {
         const lockedUid = payload?.userId as string | undefined;
@@ -292,6 +331,9 @@ export function RoomClient({
         if (payload?.rankedResults?.[currentUser.id]) {
           setMyRankedOutcome(payload.rankedResults[currentUser.id] as RankedOutcomeSummary);
         }
+        if (payload?.coinRewards?.[currentUser.id]) {
+          setMyCoinReward(payload.coinRewards[currentUser.id] as MatchCoinAwardSummary);
+        }
         // Let the falling player watch their character plunge down the abyss before showing the modal
         setTimeout(() => {
           useGameStore
@@ -317,6 +359,9 @@ export function RoomClient({
           pendingNextRoundRef.current = null;
           if (payload?.rankedResults?.[currentUser.id]) {
             setMyRankedOutcome(payload.rankedResults[currentUser.id] as RankedOutcomeSummary);
+          }
+          if (payload?.coinRewards?.[currentUser.id]) {
+            setMyCoinReward(payload.coinRewards[currentUser.id] as MatchCoinAwardSummary);
           }
           setTimeout(() => {
             useGameStore
@@ -383,6 +428,7 @@ export function RoomClient({
     }
 
     return () => {
+      channelRef.current = null;
       supabase.removeChannel(channel);
     };
   }, [applyRoundStart, currentUser.id, currentUser.username, refreshMembers, room.id, room.status, router]);
@@ -439,6 +485,58 @@ export function RoomClient({
     }).catch(() => {});
   }
 
+  // Broadcast local player movement & aim in real time ONLY during VISIBLE ('show') phase!
+  // Stops immediately once VISIBLE ends so OCULTO ('hide') remains 100% invisible & secret.
+  useEffect(() => {
+    if (room.status !== 'playing') return;
+
+    const syncInterval = setInterval(() => {
+      const ch = channelRef.current;
+      if (!ch) return;
+
+      const state = useGameStore.getState();
+      if (state.phase !== 'show') return;
+
+      const serverNow = Date.now() + state.clockOffsetMs;
+      if (serverNow >= showEndsAtRef.current) return;
+
+      const me = state.players[state.localPlayerId];
+      if (!me || !me.alive) return;
+
+      const prev = lastBroadcastPoseRef.current;
+      const moved = Math.hypot(me.x - prev.x, me.z - prev.z);
+      const turned = Math.abs(me.angle - prev.angle);
+      if (
+        prev.roundNumber === state.roundNumber &&
+        moved < 0.01 &&
+        turned < 0.015
+      ) {
+        return;
+      }
+
+      lastBroadcastPoseRef.current = {
+        roundNumber: state.roundNumber,
+        x: me.x,
+        z: me.z,
+        angle: me.angle,
+      };
+
+      ch.send({
+        type: 'broadcast',
+        event: 'show_move',
+        payload: {
+          roundNumber: state.roundNumber,
+          userId: currentUser.id,
+          x: Number(me.x.toFixed(3)),
+          z: Number(me.z.toFixed(3)),
+          angle: Number(me.angle.toFixed(3)),
+        },
+      }).catch(() => {});
+    }, 55);
+
+    return () => clearInterval(syncInterval);
+  }, [currentUser.id, room.status]);
+
   // Client-side phase timer synced to server clock offset
   useEffect(() => {
     if (room.status !== 'playing') return;
@@ -460,6 +558,16 @@ export function RoomClient({
         resolveRequestedRef.current !== currentRoundIdRef.current
       ) {
         resolveRequestedRef.current = currentRoundIdRef.current;
+        const me = state.players[state.localPlayerId];
+        if (me && me.alive && !me.locked) {
+          state.lockLocalShot();
+          await invokeAuthoritative('lock_shot', '/api/match/lock', {
+            roundId: currentRoundIdRef.current,
+            x: me.x,
+            z: me.z,
+            angle: me.angle,
+          }).catch(() => {});
+        }
         await invokeAuthoritative('resolve_round', '/api/match/resolve', {
           roundId: currentRoundIdRef.current,
         });
@@ -666,6 +774,15 @@ export function RoomClient({
                 </p>
               </div>
 
+              {myCoinReward && (
+                <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-3.5 py-2.5 text-xs font-bold text-amber-200 flex items-center justify-between gap-2">
+                  <span>🪙 Monedas ganadas:</span>
+                  <span className="font-mono text-sm font-black text-amber-300">
+                    +{myCoinReward.totalCoins} (Saldo: {myCoinReward.newBalance})
+                  </span>
+                </div>
+              )}
+
               {myRankedOutcome && (
                 <div className="rounded-xl border border-rose-400/35 bg-[#070b18] p-3.5 text-left space-y-2">
                   <div className="flex items-center justify-between gap-2">
@@ -747,7 +864,7 @@ export function RoomClient({
               <strong className={allReady ? 'text-emerald-300' : 'text-amber-300'}>
                 {readyCount}/{members.length}
               </strong>{' '}
-              · HIDE {room.settings?.hideSeconds ?? 12}s
+              · Oculto {room.settings?.hideSeconds ?? 7}s
             </p>
           </div>
 
@@ -773,7 +890,7 @@ export function RoomClient({
                 onClick={handleStartMatch}
                 disabled={
                   starting ||
-                  members.length < 2 ||
+                  members.length < minPlayersToStart ||
                   (!room.is_ranked &&
                     !members.every((m) => m.is_ready || m.user_id === room.host_id))
                 }
@@ -784,8 +901,8 @@ export function RoomClient({
                 ) : (
                   <Play className="h-4 w-4 fill-current" />
                 )}
-                {members.length < 2
-                  ? 'ESPERANDO JUGADORES (MÍN. 2)'
+                {members.length < minPlayersToStart
+                  ? `ESPERANDO JUGADORES (MÍN. ${minPlayersToStart})`
                   : allReady
                     ? 'INICIANDO...'
                     : 'INICIAR PARTIDA'}
@@ -928,13 +1045,13 @@ export function RoomClient({
 
             <div className="flex items-center justify-between gap-3">
               <span className="text-xs font-bold text-slate-300">
-                Tiempo HIDE: {room.settings?.hideSeconds ?? 12}s
+                Tiempo Oculto: {room.settings?.hideSeconds ?? 7}s
               </span>
               <input
                 type="range"
-                min={6}
+                min={5}
                 max={20}
-                value={room.settings?.hideSeconds ?? 12}
+                value={room.settings?.hideSeconds ?? 7}
                 onChange={(e) => handleUpdateHideSeconds(Number(e.target.value))}
                 className="w-28 accent-cyan-400"
               />

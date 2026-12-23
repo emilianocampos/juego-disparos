@@ -38,8 +38,60 @@ export function createBotPlan(
     locked: false,
     targetMoveX: clamped.x,
     targetMoveZ: clamped.z,
-    lockDelaySeconds: Math.min(hideSeconds - 1.2, 2.2 + Math.random() * 5.2),
+    lockDelaySeconds: Math.min(
+      Math.max(1.5, hideSeconds - 0.8),
+      1.6 + Math.random() * Math.max(2.0, hideSeconds - 2.6)
+    ),
     aimErrorOffset: (Math.random() - 0.5) * 0.24,
+  };
+}
+
+export function stepBotDuringShow(
+  bot: BotSnapshot,
+  visiblePlayers: Array<{ id: string; x: number; z: number }>,
+  dt: number,
+  activeRadius: number,
+  speed: number
+): BotSnapshot {
+  if (!bot.alive) return bot;
+
+  let { x, z, angle } = bot;
+  const dx = bot.targetMoveX - x;
+  const dz = bot.targetMoveZ - z;
+  const dist = Math.hypot(dx, dz);
+
+  // Move at the same 0.55x show-phase speed as human players
+  if (dist > 0.12) {
+    const step = Math.min(dist, speed * 0.52 * dt);
+    const next = clampPointToOctagon(
+      x + (dx / dist) * step,
+      z + (dz / dist) * step,
+      activeRadius,
+      0.85
+    );
+    x = next.x;
+    z = next.z;
+  }
+
+  const rivals = visiblePlayers.filter((p) => p.id !== bot.id);
+  if (rivals.length > 0) {
+    rivals.sort(
+      (a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z)
+    );
+    const chosen = rivals[0];
+    const desired = Math.atan2(chosen.z - z, chosen.x - x) + bot.aimErrorOffset * 0.5;
+    let da = (desired - angle + Math.PI) % (Math.PI * 2);
+    if (da < 0) da += Math.PI * 2;
+    da -= Math.PI;
+    angle += da * Math.min(1, dt * 5.5);
+  }
+
+  return {
+    ...bot,
+    x,
+    z,
+    angle,
+    locked: false,
   };
 }
 

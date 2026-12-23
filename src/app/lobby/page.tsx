@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { AlertTriangle, User } from 'lucide-react';
+import { AlertTriangle, ShoppingBag, User } from 'lucide-react';
 import { createClient } from '@/lib/supabase/server';
 import { AppHeader } from '@/components/ui/AppHeader';
 import { AvatarBadge } from '@/components/ui/AvatarBadge';
@@ -135,13 +135,22 @@ export default async function LobbyPage() {
             </div>
           </div>
 
-          <Link
-            href={profile.username ? `/profile/${profile.username}` : '/profile'}
-            className="inline-flex items-center justify-center gap-2 rounded-xl border border-cyan-400/35 bg-cyan-400/10 px-4 py-2.5 text-sm font-bold text-cyan-200 hover:bg-cyan-400/20 transition-colors"
-          >
-            <User className="h-4 w-4" />
-            Ver mi perfil
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/shop"
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-amber-400/45 bg-amber-500/15 px-4 py-2.5 text-sm font-black text-amber-200 hover:bg-amber-500/25 transition-colors"
+            >
+              <ShoppingBag className="h-4 w-4 text-amber-300" />
+              Tienda de Skins
+            </Link>
+            <Link
+              href={profile.username ? `/profile/${profile.username}` : '/profile'}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-cyan-400/35 bg-cyan-400/10 px-4 py-2.5 text-sm font-bold text-cyan-200 hover:bg-cyan-400/20 transition-colors"
+            >
+              <User className="h-4 w-4" />
+              Ver mi perfil
+            </Link>
+          </div>
         </section>
 
         <RoomList

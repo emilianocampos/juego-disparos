@@ -26,6 +26,8 @@ export interface ArenaPlayer {
   score: number;
   hasShield?: boolean;
   activeBuff?: ActiveShotBuff;
+  skinId?: string;
+  hatId?: string;
 }
 
 export interface GhostPose {
@@ -80,6 +82,7 @@ interface GameState {
   setMoveVector: (x: number, z: number) => void;
   setLocalAimAngle: (angle: number) => void;
   updateLocalPosition: (x: number, z: number) => void;
+  updateRemotePose: (userId: string, x: number, z: number, angle: number) => void;
   eliminateByFall: (userId: string, fallX?: number, fallZ?: number) => void;
   lockLocalShot: () => void;
   setPhase: (phase: GamePhase, phaseEndsAtMs: number) => void;
@@ -149,6 +152,19 @@ export const useGameStore = create<GameState>((set) => ({
       };
     }),
 
+  updateRemotePose: (userId, x, z, angle) =>
+    set((state) => {
+      if (state.phase !== 'show' || userId === state.localPlayerId) return state;
+      const target = state.players[userId];
+      if (!target || !target.alive) return state;
+      return {
+        players: {
+          ...state.players,
+          [userId]: { ...target, x, z, angle },
+        },
+      };
+    }),
+
   eliminateByFall: (userId, fallX, fallZ) =>
     set((state) => {
       const target = state.players[userId];
@@ -170,7 +186,7 @@ export const useGameStore = create<GameState>((set) => ({
           [userId]: { ...target, x: fx, z: fz, alive: false },
         },
         eliminations: [
-          ...state.eliminations.slice(-12),
+          ...state.eliminations.slice(-32),
           {
             id: `fall-${state.roundNumber}-${userId}-${now}`,
             userId,
@@ -276,7 +292,7 @@ export const useGameStore = create<GameState>((set) => ({
 
       return {
         players: nextPlayers,
-        eliminations: [...state.eliminations.slice(-12), ...newElims],
+        eliminations: [...state.eliminations.slice(-32), ...newElims],
         lastResolution: resolution,
         cameraShake:
           resolution.eliminatedIds.length > 0

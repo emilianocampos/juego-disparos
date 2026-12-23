@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo } from 'react';
+import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { GAME_CONSTANTS } from '@/game/constants';
 import { OCTAGON_ROTATION_OFFSET } from '@/game/math/arenaGeometry';
@@ -50,6 +51,100 @@ function createChainLinkTexture(): THREE.CanvasTexture {
 }
 
 /**
+ * Generates a tileable glowing molten magma & dark volcanic crust texture for the lava lake below.
+ */
+function createMoltenLavaTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  if (ctx) {
+    // Incandescent orange-red magma base
+    const baseGrad = ctx.createRadialGradient(
+      size * 0.5,
+      size * 0.5,
+      12,
+      size * 0.5,
+      size * 0.5,
+      size * 0.72
+    );
+    baseGrad.addColorStop(0, '#ff7b00');
+    baseGrad.addColorStop(0.55, '#ea580c');
+    baseGrad.addColorStop(1, '#b91c1c');
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, size, size);
+
+    // Dark cooled basalt crust islands so glowing lava rivers stand out sharply
+    const crustSpots = [
+      [42, 38, 34],
+      [124, 52, 40],
+      [208, 46, 32],
+      [68, 128, 44],
+      [172, 134, 38],
+      [36, 208, 36],
+      [128, 212, 42],
+      [216, 198, 34],
+    ];
+    for (const [cx, cy, r] of crustSpots) {
+      const g = ctx.createRadialGradient(cx, cy, r * 0.15, cx, cy, r);
+      g.addColorStop(0, 'rgba(24, 9, 5, 0.92)');
+      g.addColorStop(0.7, 'rgba(58, 14, 7, 0.78)');
+      g.addColorStop(1, 'rgba(185, 28, 28, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Bright yellow-white hot magma veins snaking across the lava
+    ctx.strokeStyle = 'rgba(254, 240, 138, 0.85)';
+    ctx.lineWidth = 3.2;
+    ctx.shadowColor = '#ffae00';
+    ctx.shadowBlur = 10;
+    const veins = [
+      [
+        [0, 88],
+        [64, 76],
+        [118, 96],
+        [188, 82],
+        [256, 88],
+      ],
+      [
+        [0, 168],
+        [72, 182],
+        [142, 158],
+        [204, 174],
+        [256, 168],
+      ],
+      [
+        [92, 0],
+        [104, 74],
+        [86, 152],
+        [98, 210],
+        [92, 256],
+      ],
+    ];
+    for (const pts of veins) {
+      ctx.beginPath();
+      pts.forEach(([px, py], idx) => {
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3.2, 3.2);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
  * MMA Octagon Cage modeled after the user's 3D reference:
  * - Elevated cobalt/royal blue padded octagonal base skirt (8 segmented panels)
  * - 8 vertical padded blue corner posts
@@ -64,6 +159,15 @@ export function OctagonCage() {
   const skirtHeight = 1.85;
 
   const chainLinkTexture = useMemo(() => createChainLinkTexture(), []);
+  const lavaTexture = useMemo(() => createMoltenLavaTexture(), []);
+  const lavaY = GAME_CONSTANTS.LAVA_SURFACE_Y;
+  const pitHeight = Math.abs(lavaY) + 1.2;
+
+  useFrame((_, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    lavaTexture.offset.x = (lavaTexture.offset.x + dt * 0.045) % 1;
+    lavaTexture.offset.y = (lavaTexture.offset.y + dt * 0.028) % 1;
+  });
 
   const geometryData = useMemo(() => {
     const corners: Array<{ x: number; z: number; angle: number }> = [];
@@ -124,58 +228,65 @@ export function OctagonCage() {
 
   return (
     <group name="mma-octagon-cage">
-      {/* Deep Hollow Octagonal Abyss Pit Shaft (visible as floor rings open up!) */}
+      {/* Deep Hollow Octagonal Abyss Pit Shaft with Molten Lava Below! */}
       <group name="abyss-pit-shaft">
-        {/* 8 vertical inner pit walls descending deep below the arena */}
+        {/* 8 vertical inner pit walls (inward-facing only so they NEVER block an external camera!) */}
         {geometryData.sides.map((side) => (
           <mesh
             key={`pit-wall-${side.index}`}
-            position={[side.midX, -27.5, side.midZ]}
-            rotation={[0, side.rotY, 0]}
+            position={[side.midX, -pitHeight / 2, side.midZ]}
+            rotation={[0, side.rotY + Math.PI, 0]}
           >
-            <planeGeometry args={[side.length + 0.15, 55]} />
+            <planeGeometry args={[side.length + 0.15, pitHeight]} />
             <meshStandardMaterial
-              color="#0b1224"
+              color="#1c1218"
+              emissive="#3b0d0c"
+              emissiveIntensity={0.28}
               roughness={0.85}
-              metalness={0.25}
-              side={THREE.DoubleSide}
+              metalness={0.2}
+              side={THREE.FrontSide}
             />
           </mesh>
         ))}
 
-        {/* Horizontal glowing depth rings descending into the chasm */}
-        {[-4, -10, -17, -25, -34, -43, -51].map((yPos, idx) => (
+        {/* Horizontal glowing depth rings transitioning from neon cyan to fiery magma */}
+        {[-3.5, -7.5, -11.5, -15.2].map((yPos, idx) => (
           <mesh
             key={`depth-ring-${idx}`}
             position={[0, yPos, 0]}
             rotation={[-Math.PI / 2, 0, OCTAGON_ROTATION_OFFSET]}
           >
-            <ringGeometry args={[outerR - 0.4, outerR, 8]} />
+            <ringGeometry args={[outerR - 0.38, outerR, 8]} />
             <meshBasicMaterial
-              color={idx >= 4 ? '#ff2a6d' : '#00e5ff'}
+              color={idx >= 2 ? '#ff5500' : idx === 1 ? '#fb923c' : '#00e5ff'}
               transparent
-              opacity={Math.max(0.22, 0.78 - idx * 0.09)}
+              opacity={0.78 - idx * 0.08}
               toneMapped={false}
               side={THREE.DoubleSide}
             />
           </mesh>
         ))}
 
-        {/* Inner abyss illumination so falling players see the chasm walls and themselves */}
-        <pointLight position={[0, -15, 0]} intensity={95} distance={110} color="#00e5ff" />
-        <pointLight position={[0, -38, 0]} intensity={110} distance={110} color="#ff2a6d" />
+        {/* Fiery lava under-glow illuminating chasm walls & falling characters */}
+        <pointLight position={[0, lavaY + 4.5, 0]} intensity={145} distance={65} color="#ff5500" />
+        <pointLight position={[0, -6, 0]} intensity={65} distance={55} color="#fb923c" />
 
-        {/* Deep abyss bottom reactor glow far below */}
-        <mesh position={[0, -54, 0]} rotation={[-Math.PI / 2, 0, OCTAGON_ROTATION_OFFSET]}>
-          <circleGeometry args={[outerR + 0.5, 8]} />
-          <meshBasicMaterial color="#050814" />
-        </mesh>
-        <mesh position={[0, -53.6, 0]} rotation={[-Math.PI / 2, 0, OCTAGON_ROTATION_OFFSET]}>
-          <ringGeometry args={[5.5, 13.5, 8]} />
+        {/* Animated Molten Lava Lake at the bottom of the precipice (crisp full contrast even on LOW / Glow OFF) */}
+        <mesh position={[0, lavaY, 0]} rotation={[-Math.PI / 2, 0, OCTAGON_ROTATION_OFFSET]}>
+          <circleGeometry args={[outerR + 0.8, 8]} />
           <meshBasicMaterial
-            color="#1d4ed8"
+            map={lavaTexture}
+            toneMapped={false}
+          />
+        </mesh>
+
+        {/* Bright incandescent magma rim around the lava pool */}
+        <mesh position={[0, lavaY + 0.05, 0]} rotation={[-Math.PI / 2, 0, OCTAGON_ROTATION_OFFSET]}>
+          <ringGeometry args={[outerR - 1.1, outerR + 0.2, 8]} />
+          <meshBasicMaterial
+            color="#ff9500"
             transparent
-            opacity={0.45}
+            opacity={0.62}
             toneMapped={false}
           />
         </mesh>

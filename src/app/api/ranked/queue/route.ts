@@ -34,6 +34,27 @@ function generateRankedCode(): string {
   return out;
 }
 
+const MIN_RANKED_PLAYERS = 3;
+const MAX_RANKED_PLAYERS = 8;
+
+function clampRankedPlayers(value: unknown): number {
+  const num = Math.round(Number(value));
+  if (!Number.isFinite(num)) return MIN_RANKED_PLAYERS;
+  return Math.max(MIN_RANKED_PLAYERS, Math.min(MAX_RANKED_PLAYERS, num));
+}
+
+function encodeQueueTier(baseTier: string, targetPlayers: number): string {
+  return `${baseTier}:${clampRankedPlayers(targetPlayers)}`;
+}
+
+function parseQueueTier(raw: string): { baseTier: string; targetPlayers: number } {
+  const [baseTier = 'unranked', countStr] = String(raw ?? 'unranked').split(':');
+  return {
+    baseTier: TIER_ORDER.includes(baseTier) ? baseTier : 'unranked',
+    targetPlayers: clampRankedPlayers(countStr ?? MIN_RANKED_PLAYERS),
+  };
+}
+
 export async function POST(request: Request) {
   try {
     const supabase = await createServerSupabase();
@@ -45,9 +66,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
     }
 
-    const { action = 'join' } = (await request.json().catch(() => ({}))) as {
+    const { action = 'join', targetPlayers: rawTargetPlayers } = (await request
+      .json()
+      .catch(() => ({}))) as {
       action?: 'join' | 'poll' | 'leave';
+      targetPlayers?: number;
     };
+    const requestedPlayers = clampRankedPlayers(rawTargetPlayers);
 
     const admin = getAdminClient();
 
@@ -142,14 +167,15 @@ export async function POST(request: Request) {
     }
 
     const myMmr = rankedProfile?.mmr ?? 1000;
-    const myTier = rankedProfile?.tier ?? 'unranked';
+    const myBaseTier = rankedProfile?.tier ?? 'unranked';
+    const encodedTier = encodeQueueTier(myBaseTier, requestedPlayers);
     const nowIso = new Date().toISOString();
 
     if (action === 'join') {
       await admin.from('matchmaking_queue').upsert({
         user_id: user.id,
         mmr: myMmr,
-        tier: myTier,
+        tier: encodedTier,
         joined_at: nowIso,
         updated_at: nowIso,
         search_window: 120,
@@ -157,7 +183,7 @@ export async function POST(request: Request) {
     } else {
       const { data: existing } = await admin
         .from('matchmaking_queue')
-        .select('joined_at')
+        .select('joined_at, tier')
         .eq('user_id', user.id)
         .maybeSingle();
 
@@ -168,14 +194,18 @@ export async function POST(request: Request) {
         const nextWindow = Math.min(800, 120 + Math.floor(elapsedSec / 8) * 90);
         await admin
           .from('matchmaking_queue')
-          .update({ search_window: nextWindow, updated_at: nowIso })
+          .update({
+            tier: rawTargetPlayers ? encodedTier : existing.tier,
+            search_window: nextWindow,
+            updated_at: nowIso,
+          })
           .eq('user_id', user.id);
       } else {
         // Re-insert if cleaned up while still polling
         await admin.from('matchmaking_queue').upsert({
           user_id: user.id,
           mmr: myMmr,
-          tier: myTier,
+          tier: encodedTier,
           joined_at: nowIso,
           updated_at: nowIso,
           search_window: 150,
@@ -198,28 +228,37 @@ export async function POST(request: Request) {
       return NextResponse.json({ matched: false, queueSize: 0 });
     }
 
+    const meParsed = parseQueueTier(me.tier);
+    const requiredPlayers = Math.max(MIN_RANKED_PLAYERS, meParsed.targetPlayers);
+
     const myElapsedSec = Math.floor(
       (Date.now() - new Date(me.joined_at).getTime()) / 1000
     );
 
     const candidates = queueRows.filter((other) => {
       if (other.user_id === me.user_id) return true;
+      const otherParsed = parseQueueTier(other.tier);
+      if (otherParsed.targetPlayers !== requiredPlayers) return false;
+
       const allowedDiff = Math.max(me.search_window, other.search_window);
       // After 20s in queue, relax tier adjacency up to 2 tiers so small player pools still find games
       const tierOk =
         myElapsedSec >= 20
-          ? Math.abs(TIER_ORDER.indexOf(me.tier) - TIER_ORDER.indexOf(other.tier)) <= 2 ||
-            me.tier === 'unranked' ||
-            other.tier === 'unranked'
-          : tiersCompatible(me.tier, other.tier);
+          ? Math.abs(
+              TIER_ORDER.indexOf(meParsed.baseTier) -
+                TIER_ORDER.indexOf(otherParsed.baseTier)
+            ) <= 2 ||
+            meParsed.baseTier === 'unranked' ||
+            otherParsed.baseTier === 'unranked'
+          : tiersCompatible(meParsed.baseTier, otherParsed.baseTier);
       return Math.abs(other.mmr - me.mmr) <= allowedDiff && tierOk;
     });
 
-    if (candidates.length >= 2) {
-      const selected = candidates.slice(0, 8);
+    if (candidates.length >= requiredPlayers) {
+      const selected = candidates.slice(0, requiredPlayers);
       const selectedIds = selected.map((p) => p.user_id as string);
 
-      // Atomic claim: delete selected players from queue and verify at least 2 were still unclaimed
+      // Atomic claim: delete selected players from queue and verify all requiredPlayers (>= 3) were claimed
       const { data: claimedRows } = await admin
         .from('matchmaking_queue')
         .delete()
@@ -228,15 +267,21 @@ export async function POST(request: Request) {
 
       const claimedIds = (claimedRows ?? []).map((r) => r.user_id as string);
 
-      if (claimedIds.length < 2) {
-        // Concurrent request already claimed them; restore single leftover if needed
-        if (claimedRows && claimedRows.length === 1) {
-          await admin.from('matchmaking_queue').upsert({
-            ...claimedRows[0],
-            updated_at: new Date().toISOString(),
-          });
+      if (claimedIds.length < requiredPlayers) {
+        // Concurrent request already claimed some; restore remaining players so < 3 rooms are NEVER formed
+        if (claimedRows && claimedRows.length > 0) {
+          const restoreIso = new Date().toISOString();
+          await admin.from('matchmaking_queue').upsert(
+            claimedRows.map((row) => ({
+              ...row,
+              updated_at: restoreIso,
+            }))
+          );
         }
-        return NextResponse.json({ matched: false, queueSize: 1 });
+        return NextResponse.json({
+          matched: false,
+          queueSize: claimedRows?.length ?? 1,
+        });
       }
 
       const code = generateRankedCode();
@@ -250,7 +295,7 @@ export async function POST(request: Request) {
           host_id: claimedIds[0],
           max_players: claimedIds.length,
           status: 'lobby',
-          settings: { showSeconds: 4, hideSeconds: 12, hitboxRadius: 0.65 },
+          settings: { showSeconds: 4, hideSeconds: 7, hitboxRadius: 0.65 },
         })
         .select('id, code')
         .single();

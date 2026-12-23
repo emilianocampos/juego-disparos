@@ -32,6 +32,7 @@ export const esAR = {
   },
   nav: {
     lobby: 'Lobby',
+    shop: 'Tienda',
     practice: 'Práctica (Bots)',
     leaderboard: 'Ranking',
     profile: 'Perfil',

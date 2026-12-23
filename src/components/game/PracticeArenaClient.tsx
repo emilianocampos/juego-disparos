@@ -9,11 +9,17 @@ import { TouchControls } from '@/components/hud/TouchControls';
 import { TutorialTour, hasSeenTutorial } from '@/components/hud/TutorialTour';
 import { RotateDeviceOverlay } from '@/components/hud/RotateDeviceOverlay';
 import { useGameStore, type ArenaPlayer } from '@/game/store/useGameStore';
+import { useSettingsStore } from '@/game/store/useSettingsStore';
 import { GAME_CONSTANTS } from '@/game/constants';
 import { generateSpawnPositions, getActiveRadiusForRound } from '@/game/math/arenaGeometry';
 import { resolveRoundHits, type ActiveShotBuff } from '@/game/math/raycast';
 import { generateRoundPowerUps } from '@/game/powerups/powerUpTypes';
-import { createBotPlan, stepBotDuringHide, type BotSnapshot } from '@/game/bots/botController';
+import {
+  createBotPlan,
+  stepBotDuringHide,
+  stepBotDuringShow,
+  type BotSnapshot,
+} from '@/game/bots/botController';
 
 const PLAYER_COLORS = [
   '#00E5FF',
@@ -26,6 +32,14 @@ const PLAYER_COLORS = [
   '#EC4899',
 ];
 
+const BOT_SKINS = [
+  'robot_default',
+  'robot_chrome',
+  'robot_crimson',
+  'robot_emerald',
+  'robot_gold',
+];
+
 export function PracticeArenaClient({ username }: { username: string }) {
   const [botCount, setBotCount] = useState(2); // total 3 players default
   const [tutorialReady, setTutorialReady] = useState(false);
@@ -34,6 +48,21 @@ export function PracticeArenaClient({ username }: { username: string }) {
   const winnerId = useGameStore((s) => s.winnerId);
   const isTie = useGameStore((s) => s.isTie);
   const players = useGameStore((s) => s.players);
+  const equippedSkin = useSettingsStore((s) => s.equippedSkin);
+  const equippedHat = useSettingsStore((s) => s.equippedHat);
+  const setEquippedCosmetics = useSettingsStore((s) => s.setEquippedCosmetics);
+
+  // Sync latest equipped skin & hat from wallet on mount
+  useEffect(() => {
+    fetch('/api/shop')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.wallet?.equippedSkin && data?.wallet?.equippedHat) {
+          setEquippedCosmetics(data.wallet.equippedSkin, data.wallet.equippedHat);
+        }
+      })
+      .catch(() => {});
+  }, [setEquippedCosmetics]);
 
   const botsRef = useRef<BotSnapshot[]>([]);
   const hideStartRef = useRef<number>(0);
@@ -67,6 +96,12 @@ export function PracticeArenaClient({ username }: { username: string }) {
 
       earnedBuffsRef.current = {};
 
+      botsRef.current = Object.values(updated)
+        .filter((p) => p.isBot && p.alive)
+        .map((b) =>
+          createBotPlan(b.id, b.x, b.z, activeR, GAME_CONSTANTS.SHOW_PHASE_SECONDS)
+        );
+
       useGameStore.setState({
         roundNumber,
         players: updated,
@@ -88,6 +123,8 @@ export function PracticeArenaClient({ username }: { username: string }) {
       const spawns = generateSpawnPositions(total, GAME_CONSTANTS.ARENA_OUTER_RADIUS, seed);
       const initialPlayers: Record<string, ArenaPlayer> = {};
 
+      const currentCosmetics = useSettingsStore.getState();
+
       initialPlayers['local-player'] = {
         id: 'local-player',
         username,
@@ -99,6 +136,8 @@ export function PracticeArenaClient({ username }: { username: string }) {
         locked: false,
         isBot: false,
         score: 0,
+        skinId: currentCosmetics.equippedSkin,
+        hatId: currentCosmetics.equippedHat,
       };
 
       for (let i = 1; i < total; i++) {
@@ -114,6 +153,7 @@ export function PracticeArenaClient({ username }: { username: string }) {
           locked: false,
           isBot: true,
           score: 0,
+          skinId: BOT_SKINS[i % BOT_SKINS.length],
         };
       }
 
@@ -130,7 +170,23 @@ export function PracticeArenaClient({ username }: { username: string }) {
     [startRound, username]
   );
 
-  // Check localStorage once on mount: if tutorial hasn't been seen, pause match until finished/skipped
+  // Live-update local player's skin & hat if wallet sync finishes right after match init
+  useEffect(() => {
+    const state = useGameStore.getState();
+    const me = state.players['local-player'];
+    if (me) {
+      useGameStore.setState({
+        players: {
+          ...state.players,
+          'local-player': {
+            ...me,
+            skinId: equippedSkin,
+            hatId: equippedHat,
+          },
+        },
+      });
+    }
+  }, [equippedHat, equippedSkin]);
   useEffect(() => {
     if (hasSeenTutorial()) {
       setTutorialReady(true);
@@ -202,17 +258,45 @@ export function PracticeArenaClient({ username }: { username: string }) {
 
       const state = useGameStore.getState();
 
-      if (state.phase === 'show' && nowMs >= state.phaseEndsAtMs) {
-        // Transition SHOW -> HIDE
-        state.snapshotGhosts();
+      if (state.phase === 'show') {
+        if (nowMs >= state.phaseEndsAtMs) {
+          // Transition VISIBLE -> OCULTO: freeze last-seen ghosts and generate secret bot plans!
+          state.snapshotGhosts();
+          const activeR = getActiveRadiusForRound(state.roundNumber);
+          botsRef.current = Object.values(state.players)
+            .filter((p) => p.isBot && p.alive)
+            .map((b) =>
+              createBotPlan(b.id, b.x, b.z, activeR, GAME_CONSTANTS.HIDE_PHASE_SECONDS)
+            );
+          hideStartRef.current = nowMs;
+          state.setPhase('hide', nowMs + GAME_CONSTANTS.HIDE_PHASE_SECONDS * 1000);
+          return;
+        }
+
+        // Step bots in real time during VISIBLE so players see them moving before they turn invisible!
         const activeR = getActiveRadiusForRound(state.roundNumber);
-        botsRef.current = Object.values(state.players)
-          .filter((p) => p.isBot && p.alive)
-          .map((b) =>
-            createBotPlan(b.id, b.x, b.z, activeR, GAME_CONSTANTS.HIDE_PHASE_SECONDS)
-          );
-        hideStartRef.current = nowMs;
-        state.setPhase('hide', nowMs + GAME_CONSTANTS.HIDE_PHASE_SECONDS * 1000);
+        const visibleList = Object.values(state.players)
+          .filter((p) => p.alive)
+          .map((p) => ({ id: p.id, x: p.x, z: p.z }));
+        const nextPlayers = { ...state.players };
+
+        botsRef.current = botsRef.current.map((bot) => {
+          const botSpeed =
+            GAME_CONSTANTS.PLAYER_SPEED *
+            (nextPlayers[bot.id]?.activeBuff === 'overcharge' ? 1.45 : 1);
+          const stepped = stepBotDuringShow(bot, visibleList, dt, activeR, botSpeed);
+          if (nextPlayers[stepped.id]) {
+            nextPlayers[stepped.id] = {
+              ...nextPlayers[stepped.id],
+              x: stepped.x,
+              z: stepped.z,
+              angle: stepped.angle,
+            };
+          }
+          return stepped;
+        });
+
+        useGameStore.setState({ players: nextPlayers });
         return;
       }
 

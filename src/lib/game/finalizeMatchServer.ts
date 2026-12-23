@@ -2,6 +2,10 @@ import { getAdminClient } from '@/lib/supabase/admin';
 import { calculateCasualScore } from '@/game/rules/scoring';
 import { calculateRankedMatchOutcome } from '@/game/rules/rankedCalculator';
 import { computeAbsoluteRating } from '@/game/rules/rankConfig';
+import {
+  awardMatchCoinsForParticipants,
+  type MatchCoinAwardSummary,
+} from '@/lib/game/walletServer';
 import type { RankTier } from '@/lib/supabase/types';
 
 interface RoundRow {
@@ -30,11 +34,15 @@ export interface RankedOutcomeSummary {
   promotedTier: boolean;
 }
 
+export interface FinalizeMatchOutput {
+  rankedResults: Record<string, RankedOutcomeSummary>;
+  coinRewards: Record<string, MatchCoinAwardSummary>;
+}
+
 /**
  * Authoritative server-side match finalization:
- * Computes exact casual points (+100 kill, +50 survive, +300 win, +150 tie, +25 double kill, -20 R1 death, streak x2)
- * and updates `player_stats`. If `isRanked`, also updates `ranked_profiles`, `ranked_match_results` and `rank_history`,
- * and returns a map of per-player Ranked LP outcomes for instant UI feedback.
+ * Computes exact casual points, awards coins (+3 kill, +10 win, +5 tie) and updates `player_stats`.
+ * If `isRanked`, also updates `ranked_profiles`, `ranked_match_results` and `rank_history`.
  */
 export async function finalizeMatchOnServer(params: {
   matchId: string;
@@ -44,7 +52,7 @@ export async function finalizeMatchOnServer(params: {
   isTie: boolean;
   participantIds: string[];
   abandonedUserIds?: string[];
-}): Promise<Record<string, RankedOutcomeSummary>> {
+}): Promise<FinalizeMatchOutput> {
   const admin = getAdminClient();
   const {
     matchId,
@@ -57,7 +65,9 @@ export async function finalizeMatchOnServer(params: {
   const abandonedSet = new Set(abandonedUserIds);
   const rankedSummaries: Record<string, RankedOutcomeSummary> = {};
 
-  if (participantIds.length === 0) return rankedSummaries;
+  if (participantIds.length === 0) {
+    return { rankedResults: rankedSummaries, coinRewards: {} };
+  }
 
   const { data: roundsData } = await admin
     .from('rounds')
@@ -153,7 +163,26 @@ export async function finalizeMatchOnServer(params: {
     })
   );
 
-  if (!isRanked || participantIds.length < 2) return rankedSummaries;
+  // Award match coins (+3 per kill, +10 win, +5 tie "5 y 5")
+  const coinRewards = await awardMatchCoinsForParticipants(
+    participantIds.map((uid) => {
+      const wonMatch = winnerId === uid;
+      const elimRound = eliminatedRoundByUser[uid];
+      const tiedForFirst =
+        isTie && (elimRound === undefined || elimRound === totalRounds);
+      return {
+        userId: uid,
+        kills: killsByUser[uid] ?? 0,
+        wonMatch,
+        tiedForFirst,
+      };
+    })
+  );
+
+  // Anti-ELO-fraud: Ranked LP/MMR strictly requires at least 3 participants
+  if (!isRanked || participantIds.length < 3) {
+    return { rankedResults: rankedSummaries, coinRewards };
+  }
 
   // 2. Ranked LP/MMR finalization
   const { data: season } = await admin
@@ -162,7 +191,7 @@ export async function finalizeMatchOnServer(params: {
     .eq('is_active', true)
     .maybeSingle();
 
-  if (!season) return rankedSummaries;
+  if (!season) return { rankedResults: rankedSummaries, coinRewards };
 
   const { data: rankedRows } = await admin
     .from('ranked_profiles')
@@ -338,5 +367,5 @@ export async function finalizeMatchOnServer(params: {
     })
   );
 
-  return rankedSummaries;
+  return { rankedResults: rankedSummaries, coinRewards };
 }

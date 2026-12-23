@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Flame, Loader2, ShieldAlert, XCircle } from 'lucide-react';
+import { Flame, Loader2, ShieldAlert, Users, XCircle } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { RankBadge } from '@/components/ranked/RankBadge';
 import type { RankTier } from '@/lib/supabase/types';
@@ -19,17 +19,23 @@ interface RankedQueueCardProps {
   } | null;
 }
 
-async function callRankedQueue(action: 'join' | 'poll' | 'leave') {
+const RANKED_PLAYER_OPTIONS = [3, 4, 5, 6, 7, 8] as const;
+
+async function callRankedQueue(
+  action: 'join' | 'poll' | 'leave',
+  targetPlayers?: number
+) {
   const res = await fetch('/api/ranked/queue', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, targetPlayers }),
   });
   return res.json();
 }
 
 export function RankedQueueCard({ userId, rankedSummary }: RankedQueueCardProps) {
   const router = useRouter();
+  const [targetPlayers, setTargetPlayers] = useState<number>(3);
   const [inQueue, setInQueue] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [windowMmr, setWindowMmr] = useState(120);
@@ -53,7 +59,7 @@ export function RankedQueueCard({ userId, rankedSummary }: RankedQueueCardProps)
     // Fast 1.8s authoritative poll to expand window and pair with anyone else searching
     const poll = setInterval(async () => {
       try {
-        const data = await callRankedQueue('poll');
+        const data = await callRankedQueue('poll', targetPlayers);
         if (cancelled) return;
         if (typeof data?.queueSize === 'number') {
           setQueueSize(data.queueSize);
@@ -97,13 +103,13 @@ export function RankedQueueCard({ userId, rankedSummary }: RankedQueueCardProps)
       clearInterval(poll);
       supabase.removeChannel(channel);
     };
-  }, [inQueue, router, userId]);
+  }, [inQueue, router, targetPlayers, userId]);
 
   async function handleJoinQueue() {
     setLoading(true);
     setError(null);
     try {
-      const data = await callRankedQueue('join');
+      const data = await callRankedQueue('join', targetPlayers);
 
       if (data?.error) {
         setError(data.error);
@@ -152,7 +158,7 @@ export function RankedQueueCard({ userId, rankedSummary }: RankedQueueCardProps)
             Cola Competitiva (MMR)
           </h2>
           <p className="text-xs text-slate-400">
-            Matchmaking automático por habilidad (2 a 8 jugadores). Ganá LP y escalá hasta Diamante Rojo.
+            Matchmaking automático por habilidad (3 a 8 jugadores · anti-fraude de ELO). Ganá LP y escalá hasta Diamante Rojo.
           </p>
         </div>
 
@@ -177,10 +183,10 @@ export function RankedQueueCard({ userId, rankedSummary }: RankedQueueCardProps)
             <Loader2 className="h-5 w-5 animate-spin text-cyan-300 shrink-0" />
             <div>
               <p className="text-sm font-black text-white">
-                Buscando rival en cola... {elapsedSec}s
+                Buscando partida Ranked ({targetPlayers} jugadores)... {elapsedSec}s
               </p>
               <p className="text-[11px] text-cyan-200/80">
-                Jugadores en búsqueda: {queueSize} · Ventana MMR: ±{windowMmr}
+                En cola ({targetPlayers} jug.): {queueSize}/{targetPlayers} · Ventana MMR: ±{windowMmr}
               </p>
             </div>
           </div>
@@ -195,19 +201,52 @@ export function RankedQueueCard({ userId, rankedSummary }: RankedQueueCardProps)
           </button>
         </div>
       ) : (
-        <button
-          type="button"
-          onClick={handleJoinQueue}
-          disabled={loading}
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-500 via-pink-500 to-amber-400 px-4 py-3 text-sm font-black tracking-wide text-slate-950 shadow-[0_0_25px_rgba(255,42,109,0.35)] hover:brightness-110 active:scale-[0.99] transition-all disabled:opacity-60 cursor-pointer"
-        >
-          {loading ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Flame className="h-4 w-4" />
-          )}
-          BUSCAR PARTIDA RANKED
-        </button>
+        <div className="space-y-3">
+          <div className="rounded-xl border border-white/10 bg-[#070b18]/75 p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-200">
+                <Users className="h-3.5 w-3.5 text-rose-400" />
+                Cantidad de jugadores para la partida:
+              </span>
+              <span className="text-[10px] font-semibold text-amber-300/90">
+                Mínimo 3 jugadores (anti-fraude de ELO)
+              </span>
+            </div>
+            <div className="grid grid-cols-6 gap-1.5">
+              {RANKED_PLAYER_OPTIONS.map((count) => {
+                const selected = targetPlayers === count;
+                return (
+                  <button
+                    key={count}
+                    type="button"
+                    onClick={() => setTargetPlayers(count)}
+                    className={`rounded-xl border py-2 text-xs font-black transition-all cursor-pointer ${
+                      selected
+                        ? 'border-rose-400 bg-rose-500/25 text-white shadow-[0_0_15px_rgba(244,63,94,0.35)]'
+                        : 'border-white/10 bg-slate-950/60 text-slate-400 hover:border-rose-400/40 hover:text-slate-200'
+                    }`}
+                  >
+                    {count} jug.
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleJoinQueue}
+            disabled={loading}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-500 via-pink-500 to-amber-400 px-4 py-3 text-sm font-black tracking-wide text-slate-950 shadow-[0_0_25px_rgba(255,42,109,0.35)] hover:brightness-110 active:scale-[0.99] transition-all disabled:opacity-60 cursor-pointer"
+          >
+            {loading ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Flame className="h-4 w-4" />
+            )}
+            BUSCAR PARTIDA RANKED ({targetPlayers} JUGADORES)
+          </button>
+        </div>
       )}
 
       {error && (

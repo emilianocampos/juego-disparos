@@ -168,7 +168,7 @@ Deno.serve(async (req) => {
   const nextActiveRadius = getActiveRadiusForRound(nextRoundNumber);
   const nextSpawns = generateSpawnPositions(survivors, nextActiveRadius, nextSeed);
   const showSeconds = Number(room?.settings?.showSeconds ?? 4);
-  const hideSeconds = Number(room?.settings?.hideSeconds ?? 12);
+  const hideSeconds = Number(room?.settings?.hideSeconds ?? 7);
   const nextShowEndsAtMs = revealEndsAtMs + showSeconds * 1000;
   const nextHideEndsAtMs = nextShowEndsAtMs + hideSeconds * 1000;
 

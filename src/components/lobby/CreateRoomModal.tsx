@@ -132,12 +132,12 @@ export function CreateRoomModal({ username, onClose }: CreateRoomModalProps) {
 
             <div>
               <label htmlFor="hide-seconds" className="mb-1.5 block text-xs font-semibold text-slate-300">
-                Fase HIDE ({hideSeconds}s)
+                Fase Oculto ({hideSeconds}s)
               </label>
               <input
                 id="hide-seconds"
                 type="range"
-                min={6}
+                min={5}
                 max={20}
                 value={hideSeconds}
                 onChange={(e) => setHideSeconds(Number(e.target.value))}

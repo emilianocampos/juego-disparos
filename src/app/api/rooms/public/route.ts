@@ -108,7 +108,7 @@ export async function POST(request: Request) {
       )
     );
     const hideSeconds = Math.max(
-      6,
+      5,
       Math.min(20, Number(body.hideSeconds ?? GAME_CONSTANTS.HIDE_PHASE_SECONDS))
     );
 

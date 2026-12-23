@@ -1,10 +1,12 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { LogOut, Shield, Trophy, User, Swords, Crosshair } from 'lucide-react';
+import { LogOut, Shield, ShoppingBag, Trophy, User, Swords, Crosshair } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { AvatarBadge } from '@/components/ui/AvatarBadge';
+import { useSettingsStore } from '@/game/store/useSettingsStore';
 import { t } from '@/lib/i18n';
 import type { Profile } from '@/lib/supabase/types';
 
@@ -15,9 +17,39 @@ interface AppHeaderProps {
 export function AppHeader({ profile }: AppHeaderProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const [coins, setCoins] = useState<number | null>(null);
+  const setEquippedCosmetics = useSettingsStore((s) => s.setEquippedCosmetics);
+
+  const isLiveArena =
+    pathname.startsWith('/practice') || pathname.startsWith('/room');
+
+  useEffect(() => {
+    if (isLiveArena) return;
+    let active = true;
+    fetch('/api/shop')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data?.wallet) return;
+        setCoins(data.wallet.coins);
+        setEquippedCosmetics(data.wallet.equippedSkin, data.wallet.equippedHat);
+      })
+      .catch(() => {});
+
+    const onWalletUpdate = (e: Event) => {
+      const custom = e as CustomEvent<{ coins?: number }>;
+      if (typeof custom.detail?.coins === 'number') {
+        setCoins(custom.detail.coins);
+      }
+    };
+    window.addEventListener('octagon-wallet-updated', onWalletUpdate);
+    return () => {
+      active = false;
+      window.removeEventListener('octagon-wallet-updated', onWalletUpdate);
+    };
+  }, [isLiveArena, pathname, setEquippedCosmetics]);
 
   // Never render the navigation bar inside live game routes
-  if (pathname.startsWith('/practice') || pathname.startsWith('/room')) {
+  if (isLiveArena) {
     return null;
   }
 
@@ -30,6 +62,7 @@ export function AppHeader({ profile }: AppHeaderProps) {
 
   const navItems = [
     { href: '/lobby', label: t.nav.lobby, icon: Swords },
+    { href: '/shop', label: t.nav.shop, icon: ShoppingBag },
     { href: '/practice', label: t.nav.practice, icon: Crosshair },
     { href: '/leaderboard', label: t.nav.leaderboard, icon: Trophy },
     {
@@ -77,7 +110,17 @@ export function AppHeader({ profile }: AppHeaderProps) {
           })}
         </nav>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
+          {coins !== null && (
+            <Link
+              href="/shop"
+              title="Tus monedas · Ir a la Tienda"
+              className="inline-flex items-center gap-1 rounded-xl border border-amber-400/40 bg-amber-500/15 px-2.5 py-1.5 font-mono text-xs font-black text-amber-300 hover:bg-amber-500/25 transition-colors"
+            >
+              <span>🪙</span>
+              <span>{coins}</span>
+            </Link>
+          )}
           <Link
             href={profile.username ? `/profile/${profile.username}` : '/profile'}
             className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-2 py-1 hover:border-cyan-400/40 transition-colors"

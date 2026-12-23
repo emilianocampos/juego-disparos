@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Crosshair, Lock } from 'lucide-react';
 import { useGameStore } from '@/game/store/useGameStore';
+import { useSettingsStore } from '@/game/store/useSettingsStore';
 
 interface TouchControlsProps {
   onFireShot: () => void;
@@ -20,6 +21,7 @@ export function TouchControls({ onFireShot }: TouchControlsProps) {
   const me = useGameStore((s) => s.players[s.localPlayerId]);
   const setMoveVector = useGameStore((s) => s.setMoveVector);
   const setLocalAimAngle = useGameStore((s) => s.setLocalAimAngle);
+  const povEnabled = useSettingsStore((s) => s.povEnabled);
 
   const [isTouchDevice, setIsTouchDevice] = useState(false);
 
@@ -42,6 +44,7 @@ export function TouchControls({ onFireShot }: TouchControlsProps) {
 
   const aimPointerId = useRef<number | null>(null);
   const aimOrigin = useRef({ x: 0, y: 0 });
+  const aimLastX = useRef(0);
   const [aimIndicator, setAimIndicator] = useState<{
     ox: number;
     oy: number;
@@ -110,6 +113,7 @@ export function TouchControls({ onFireShot }: TouchControlsProps) {
     e.currentTarget.setPointerCapture(e.pointerId);
     aimPointerId.current = e.pointerId;
     aimOrigin.current = { x: e.clientX, y: e.clientY };
+    aimLastX.current = e.clientX;
     setAimIndicator({
       ox: e.clientX,
       oy: e.clientY,
@@ -121,10 +125,20 @@ export function TouchControls({ onFireShot }: TouchControlsProps) {
   function handleAimMove(e: React.PointerEvent<HTMLDivElement>) {
     if (e.pointerId !== aimPointerId.current) return;
     e.stopPropagation();
-    const dx = e.clientX - aimOrigin.current.x;
-    const dy = e.clientY - aimOrigin.current.y;
-    if (Math.hypot(dx, dy) > 4) {
-      setLocalAimAngle(Math.atan2(dy, dx));
+    if (useSettingsStore.getState().povEnabled) {
+      const deltaX = e.clientX - aimLastX.current;
+      aimLastX.current = e.clientX;
+      const state = useGameStore.getState();
+      const currMe = state.players[state.localPlayerId];
+      if (currMe && Math.abs(deltaX) > 0.2) {
+        setLocalAimAngle(currMe.angle + deltaX * 0.0075);
+      }
+    } else {
+      const dx = e.clientX - aimOrigin.current.x;
+      const dy = e.clientY - aimOrigin.current.y;
+      if (Math.hypot(dx, dy) > 4) {
+        setLocalAimAngle(Math.atan2(dy, dx));
+      }
     }
     setAimIndicator({
       ox: aimOrigin.current.x,
@@ -199,13 +213,27 @@ export function TouchControls({ onFireShot }: TouchControlsProps) {
         {/* Center Hint */}
         {isTouchDevice ? (
           <div className="pointer-events-none hidden sm:block rounded-full border border-white/10 bg-slate-950/65 px-3 py-1 text-[10px] font-semibold text-slate-300">
-            Arrastrá la pantalla para apuntar el láser
+            {povEnabled
+              ? 'Arrastrá la pantalla para girar la vista en POV'
+              : 'Arrastrá la pantalla para apuntar el láser'}
           </div>
         ) : (
           <div className="rounded-xl border border-white/10 bg-slate-950/75 px-3.5 py-2 text-[11px] text-slate-300 backdrop-blur-md">
-            <span className="font-bold text-white">WASD / Flechas</span> mover ·{' '}
-            <span className="font-bold text-white">Mouse</span> apuntar ·{' '}
-            <span className="font-bold text-cyan-300">Click / Espacio</span> disparar
+            {povEnabled ? (
+              <>
+                <span className="font-bold text-white">WASD</span> mover ·{' '}
+                <span className="font-bold text-white">Mouse / Q-E</span> girar ·{' '}
+                <span className="font-bold text-cyan-300">Click / Espacio</span> disparar ·{' '}
+                <span className="font-bold text-cyan-300">V</span> vista
+              </>
+            ) : (
+              <>
+                <span className="font-bold text-white">WASD / Flechas</span> mover ·{' '}
+                <span className="font-bold text-white">Mouse</span> apuntar ·{' '}
+                <span className="font-bold text-cyan-300">Click / Espacio</span> disparar ·{' '}
+                <span className="font-bold text-cyan-300">V</span> POV
+              </>
+            )}
           </div>
         )}
 

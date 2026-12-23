@@ -189,8 +189,8 @@ export function RoomList({ userId, username, initialRooms }: RoomListProps) {
                     <p className="text-sm font-black text-white">{room.name}</p>
                   </div>
                   <p className="mt-0.5 text-[11px] text-slate-400">
-                    Código <span className="font-mono text-cyan-300">{room.code}</span> · Fase HIDE{' '}
-                    {room.settings?.hideSeconds ?? 12}s
+                    Código <span className="font-mono text-cyan-300">{room.code}</span> · Fase Oculto{' '}
+                    {room.settings?.hideSeconds ?? GAME_CONSTANTS.HIDE_PHASE_SECONDS}s
                   </p>
                 </div>
 

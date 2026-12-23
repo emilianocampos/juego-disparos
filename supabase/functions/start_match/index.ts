@@ -67,7 +67,7 @@ Deno.serve(async (req) => {
 
   const seed = Math.floor(Math.random() * 2_000_000_000);
   const showSeconds = Number(room.settings?.showSeconds ?? 4);
-  const hideSeconds = Number(room.settings?.hideSeconds ?? 12);
+  const hideSeconds = Number(room.settings?.hideSeconds ?? 7);
   const serverNowMs = Date.now();
   const showEndsAtMs = serverNowMs + showSeconds * 1000;
   const hideEndsAtMs = showEndsAtMs + hideSeconds * 1000;

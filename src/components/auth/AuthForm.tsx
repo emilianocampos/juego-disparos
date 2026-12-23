@@ -68,7 +68,7 @@ function purgeStaleSupabaseCookies() {
 const DEFAULT_GOOGLE_CLIENT_ID =
   '802679283351-1e2898am7gp0h453sd1lt6hlejptgk3u.apps.googleusercontent.com';
 
-export function AuthForm() {
+export function AuthForm({ onGoogleReady }: { onGoogleReady?: () => void } = {}) {
   const router = useRouter();
   const googleClientId =
     process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim() || DEFAULT_GOOGLE_CLIENT_ID;
@@ -161,6 +161,12 @@ export function AuthForm() {
   }, [finishPostAuthRedirect, googleClientId]);
 
   useEffect(() => {
+    if (!googleClientId || gisReady || gisFailed) {
+      onGoogleReady?.();
+    }
+  }, [gisFailed, gisReady, googleClientId, onGoogleReady]);
+
+  useEffect(() => {
     if (googleClientId && window.google?.accounts?.id) {
       initGoogleIdentity();
     }
@@ -168,7 +174,7 @@ export function AuthForm() {
       if (!window.google?.accounts?.id) {
         setGisFailed(true);
       }
-    }, 4500);
+    }, 3200);
     return () => clearTimeout(fallbackTimer);
   }, [googleClientId, initGoogleIdentity]);
 

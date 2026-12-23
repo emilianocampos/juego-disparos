@@ -51,7 +51,13 @@ Deno.serve(async (req) => {
     return jsonResponse({ error: 'Demasiadas solicitudes, esperá unos segundos.' }, 429);
   }
 
-  const { action = 'join' } = await req.json().catch(() => ({}));
+  const { action = 'join', targetPlayers: rawTargetPlayers } = await req
+    .json()
+    .catch(() => ({}));
+  const targetPlayers = Math.max(
+    3,
+    Math.min(8, Math.round(Number(rawTargetPlayers) || 3))
+  );
   const admin = getAdminClient();
 
   if (action === 'leave') {
@@ -97,13 +103,22 @@ Deno.serve(async (req) => {
   }
 
   const myMmr = rankedProfile?.mmr ?? 1000;
-  const myTier = rankedProfile?.tier ?? 'unranked';
+  const myBaseTier = rankedProfile?.tier ?? 'unranked';
+  const encodedTier = `${myBaseTier}:${targetPlayers}`;
+  const parseTier = (raw: string) => {
+    const [b = 'unranked', c] = String(raw ?? 'unranked').split(':');
+    const n = Math.round(Number(c));
+    return {
+      baseTier: TIER_ORDER.includes(b) ? b : 'unranked',
+      targetPlayers: Number.isFinite(n) ? Math.max(3, Math.min(8, n)) : 3,
+    };
+  };
 
   if (action === 'join') {
     await admin.from('matchmaking_queue').upsert({
       user_id: user.id,
       mmr: myMmr,
-      tier: myTier,
+      tier: encodedTier,
       joined_at: new Date().toISOString(),
       search_window: 100,
     });
@@ -127,7 +142,7 @@ Deno.serve(async (req) => {
     }
   }
 
-  // Fetch queue & attempt to form a match (min 3 players, up to 8)
+  // Fetch queue & attempt to form a match (strict min 3 players, matching chosen room size)
   const { data: queueRows } = await admin
     .from('matchmaking_queue')
     .select('*')
@@ -138,17 +153,22 @@ Deno.serve(async (req) => {
     return jsonResponse({ matched: false });
   }
 
+  const meParsed = parseTier(me.tier);
+  const requiredPlayers = Math.max(3, meParsed.targetPlayers);
+
   const candidates = queueRows.filter((other) => {
     if (other.user_id === me.user_id) return true;
+    const otherParsed = parseTier(other.tier);
+    if (otherParsed.targetPlayers !== requiredPlayers) return false;
     const allowedDiff = Math.max(me.search_window, other.search_window);
     return (
       Math.abs(other.mmr - me.mmr) <= allowedDiff &&
-      tiersCompatible(me.tier, other.tier)
+      tiersCompatible(meParsed.baseTier, otherParsed.baseTier)
     );
   });
 
-  if (candidates.length >= 2) {
-    const selected = candidates.slice(0, 8);
+  if (candidates.length >= requiredPlayers) {
+    const selected = candidates.slice(0, requiredPlayers);
     const code = generateRankedCode();
 
     const { data: room, error: roomErr } = await admin
@@ -161,7 +181,7 @@ Deno.serve(async (req) => {
         host_id: selected[0].user_id,
         max_players: selected.length,
         status: 'lobby',
-        settings: { showSeconds: 4, hideSeconds: 12, hitboxRadius: 0.65 },
+        settings: { showSeconds: 4, hideSeconds: 7, hitboxRadius: 0.65 },
       })
       .select('id, code')
       .single();

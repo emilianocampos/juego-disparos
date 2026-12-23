@@ -3,8 +3,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { RigidBody, CuboidCollider, CylinderCollider } from '@react-three/rapier';
+import {
+  RigidBody,
+  CuboidCollider,
+  CylinderCollider,
+  type RapierRigidBody,
+} from '@react-three/rapier';
 import { GAME_CONSTANTS } from '@/game/constants';
+import { createPrng, seededRange } from '@/game/math/prng';
 import {
   generateArenaTiles,
   getActiveRadiusForRound,
@@ -141,12 +147,52 @@ function mergeTileGeometries(tiles: ArenaTile[]): THREE.BufferGeometry | null {
   return merged;
 }
 
+const burnDummy = new THREE.Object3D();
+const burnTmpColor = new THREE.Color();
+const BURN_FIRE_PALETTE = ['#fef08a', '#facc15', '#ff7b00', '#ff2a00', '#ea580c'];
+
 function FallingPhysicsTile({ tile }: { tile: ArenaTile }) {
   const [active, setActive] = useState(true);
+  const bodyRef = useRef<RapierRigidBody>(null);
+  const tileMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const tileMeshRef = useRef<THREE.Mesh>(null);
+  const burnParticlesRef = useRef<THREE.InstancedMesh>(null);
+  const elapsedRef = useRef(0);
+  const lavaDampedRef = useRef(false);
+
   const geom = useMemo(() => buildTrapezoidTileGeometry(tile, false), [tile]);
 
+  const embers = useMemo(() => {
+    const rng = createPrng(tile.id * 997 + 41);
+    const halfW = Math.max(0.45, tile.width * 0.42);
+    const halfD = Math.max(0.45, tile.depth * 0.42);
+    return Array.from({ length: 16 }, (_, idx) => ({
+      ox: seededRange(rng, -halfW, halfW),
+      oz: seededRange(rng, -halfD, halfD),
+      driftX: seededRange(rng, -1.3, 1.3),
+      driftZ: seededRange(rng, -1.3, 1.3),
+      riseSpeed: seededRange(rng, 2.6, 6.2),
+      cycleSpeed: seededRange(rng, 1.2, 2.3),
+      phaseOffset: rng(),
+      baseScale: seededRange(rng, 0.11, 0.28),
+      colorHex: BURN_FIRE_PALETTE[idx % BURN_FIRE_PALETTE.length],
+    }));
+  }, [tile.depth, tile.id, tile.width]);
+
   useEffect(() => {
-    const t = setTimeout(() => setActive(false), 3600);
+    if (burnParticlesRef.current) {
+      embers.forEach((em, idx) => {
+        burnTmpColor.set(em.colorHex);
+        burnParticlesRef.current?.setColorAt(idx, burnTmpColor);
+      });
+      if (burnParticlesRef.current.instanceColor) {
+        burnParticlesRef.current.instanceColor.needsUpdate = true;
+      }
+    }
+  }, [embers]);
+
+  useEffect(() => {
+    const t = setTimeout(() => setActive(false), 3800);
     return () => {
       clearTimeout(t);
     };
@@ -156,32 +202,109 @@ function FallingPhysicsTile({ tile }: { tile: ArenaTile }) {
     return () => geom.dispose();
   }, [geom]);
 
+  useFrame((_, rawDelta) => {
+    if (!active || !bodyRef.current) return;
+    const dt = Math.min(rawDelta, 0.05);
+    elapsedRef.current += dt;
+    const t = elapsedRef.current;
+
+    const tr = bodyRef.current.translation();
+    const lavaY = GAME_CONSTANTS.LAVA_SURFACE_Y;
+    const hitLava = tr.y <= lavaY + 0.9;
+
+    if (hitLava && !lavaDampedRef.current) {
+      lavaDampedRef.current = true;
+      bodyRef.current.setLinearDamping(7.5);
+      bodyRef.current.setAngularDamping(7.5);
+    }
+
+    // Progressively char & ignite the falling base piece into incandescent magma
+    if (tileMatRef.current) {
+      const burn = Math.min(1, t * 0.65 + (hitLava ? 0.5 : 0));
+      tileMatRef.current.color.setRGB(
+        THREE.MathUtils.lerp(0.12, 0.07, burn),
+        THREE.MathUtils.lerp(0.22, 0.02, burn),
+        THREE.MathUtils.lerp(0.54, 0.01, burn)
+      );
+      tileMatRef.current.emissive.setRGB(
+        1.0,
+        THREE.MathUtils.lerp(0.15, 0.42, burn),
+        0.0
+      );
+      tileMatRef.current.emissiveIntensity =
+        0.65 + burn * 1.9 + Math.sin(t * 16 + tile.id) * 0.3;
+    }
+
+    // Melt/shrink tile once burning in the lava pool
+    if (tileMeshRef.current && hitLava) {
+      const melt = Math.max(0.12, 1 - Math.max(0, t - 1.4) * 0.42);
+      tileMeshRef.current.scale.set(melt, melt, melt);
+    }
+
+    // Update world-space rising fire, flame & ember particles trailing off the burning piece
+    if (burnParticlesRef.current) {
+      const globalFade = Math.max(0, 1 - Math.max(0, t - 2.9) / 0.9);
+      const flareMult = hitLava ? 1.55 : 1.0;
+
+      for (let i = 0; i < embers.length; i++) {
+        const em = embers[i];
+        const life = (t * em.cycleSpeed + em.phaseOffset) % 1;
+        const lifeScale = Math.sin(life * Math.PI) * globalFade * flareMult;
+
+        const px = tr.x + em.ox + em.driftX * life;
+        const py = tr.y + 0.12 + em.riseSpeed * life * (hitLava ? 1.35 : 0.95);
+        const pz = tr.z + em.oz + em.driftZ * life;
+
+        burnDummy.position.set(px, py, pz);
+        burnDummy.rotation.set(t * 7 + i, t * 5, life * 4);
+        burnDummy.scale.setScalar(Math.max(0.001, em.baseScale * lifeScale));
+        burnDummy.updateMatrix();
+        burnParticlesRef.current.setMatrixAt(i, burnDummy.matrix);
+      }
+      burnParticlesRef.current.instanceMatrix.needsUpdate = true;
+    }
+  });
+
   if (!active) return null;
 
   return (
-    <RigidBody
-      type="dynamic"
-      position={[tile.x, -0.02, tile.z]}
-      linearVelocity={[tile.impulse[0] * 1.2, tile.impulse[1] * 0.7, tile.impulse[2] * 1.2]}
-      angularVelocity={[tile.torque[0] * 1.1, tile.torque[1] * 0.8, tile.torque[2] * 1.1]}
-      restitution={0.35}
-      friction={0.5}
-      colliders={false}
-    >
-      <CuboidCollider
-        args={[Math.max(0.45, tile.width * 0.35), 0.18, Math.max(0.45, tile.depth * 0.35)]}
-        rotation={[0, tile.rotationY, 0]}
-      />
-      <mesh geometry={geom}>
-        <meshStandardMaterial
-          color="#1e3a8a"
-          emissive="#ef4444"
-          emissiveIntensity={0.42}
-          roughness={0.5}
-          metalness={0.28}
+    <>
+      <RigidBody
+        ref={bodyRef}
+        type="dynamic"
+        position={[tile.x, -0.02, tile.z]}
+        linearVelocity={[tile.impulse[0] * 1.2, tile.impulse[1] * 0.7, tile.impulse[2] * 1.2]}
+        angularVelocity={[tile.torque[0] * 1.1, tile.torque[1] * 0.8, tile.torque[2] * 1.1]}
+        restitution={0.1}
+        friction={0.65}
+        colliders={false}
+      >
+        <CuboidCollider
+          args={[Math.max(0.45, tile.width * 0.35), 0.18, Math.max(0.45, tile.depth * 0.35)]}
+          rotation={[0, tile.rotationY, 0]}
         />
-      </mesh>
-    </RigidBody>
+        <mesh ref={tileMeshRef} geometry={geom}>
+          <meshStandardMaterial
+            ref={tileMatRef}
+            color="#1e3a8a"
+            emissive="#ff4500"
+            emissiveIntensity={0.65}
+            roughness={0.55}
+            metalness={0.22}
+          />
+        </mesh>
+      </RigidBody>
+
+      {/* World-space burning flame & glowing ember particles rising off the falling base piece */}
+      <instancedMesh
+        ref={burnParticlesRef}
+        args={[undefined, undefined, embers.length]}
+        frustumCulled={false}
+      >
+        <octahedronGeometry args={[1, 0]} />
+        <meshBasicMaterial color="#ffffff" toneMapped={false} />
+      </instancedMesh>
+    </>
   );
 }
 
@@ -264,9 +387,33 @@ export function OctagonFloor({ seed, roundNumber }: OctagonFloorProps) {
         ))}
       </RigidBody>
 
-      {/* Fixed Rapier collider at the bottom of the deep abyss pit (-54y) */}
-      <RigidBody type="fixed" position={[0, -54.2, 0]} restitution={0.32} friction={0.7}>
-        <CylinderCollider args={[0.4, 52]} />
+      {/* Fixed Rapier collider at the molten lava lake surface + 8 outer chasm containment walls */}
+      <RigidBody
+        type="fixed"
+        position={[0, GAME_CONSTANTS.LAVA_SURFACE_Y - 0.45, 0]}
+        restitution={0.06}
+        friction={0.95}
+      >
+        <CylinderCollider args={[0.45, 42]} />
+      </RigidBody>
+      <RigidBody type="fixed" restitution={0.15} friction={0.4} colliders={false}>
+        {Array.from({ length: 8 }, (_, i) => {
+          const wallApothem = (GAME_CONSTANTS.ARENA_OUTER_RADIUS + 0.35) * Math.cos(Math.PI / 8);
+          const halfWallLen = (GAME_CONSTANTS.ARENA_OUTER_RADIUS + 0.5) * Math.sin(Math.PI / 8);
+          const normalAng = OCTAGON_ROTATION_OFFSET + (i * Math.PI) / 4 + Math.PI / 8;
+          return (
+            <CuboidCollider
+              key={`chasm-wall-${i}`}
+              args={[halfWallLen, 12, 0.45]}
+              position={[
+                Math.cos(normalAng) * (wallApothem + 0.4),
+                -9,
+                Math.sin(normalAng) * (wallApothem + 0.4),
+              ]}
+              rotation={[0, -normalAng + Math.PI / 2, 0]}
+            />
+          );
+        })}
       </RigidBody>
 
       {/* Seamless dark carbon-neon octagonal under-deck sealing all panel seams & cage border */}

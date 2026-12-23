@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { calculateCasualScore } from '@/game/rules/scoring';
+import { calculateMatchCoinReward, normalizeWallet } from '@/game/shop/shopCatalog';
 
 describe('Sistema de puntos casuales', () => {
   it('calcula kills, supervivencia, victoria y bonus de doble kill', () => {
@@ -65,5 +66,40 @@ describe('Sistema de puntos casuales', () => {
     // 100 + 100 + 150 = 350
     expect(res.winPoints).toBe(150);
     expect(res.finalPoints).toBe(350);
+  });
+});
+
+describe('Sistema de monedas de la Tienda', () => {
+  it('otorga +3 monedas por kill, +10 por victoria y +5 y +5 por empate', () => {
+    const winReward = calculateMatchCoinReward({
+      kills: 2,
+      wonMatch: true,
+      tiedForFirst: false,
+    });
+    expect(winReward.killCoins).toBe(6);
+    expect(winReward.outcomeCoins).toBe(10);
+    expect(winReward.totalCoins).toBe(16);
+
+    const tiePlayerA = calculateMatchCoinReward({
+      kills: 1,
+      wonMatch: false,
+      tiedForFirst: true,
+    });
+    const tiePlayerB = calculateMatchCoinReward({
+      kills: 0,
+      wonMatch: false,
+      tiedForFirst: true,
+    });
+    expect(tiePlayerA.outcomeCoins).toBe(5);
+    expect(tiePlayerB.outcomeCoins).toBe(5);
+    expect(tiePlayerA.totalCoins).toBe(8);
+    expect(tiePlayerB.totalCoins).toBe(5);
+  });
+
+  it('normaliza billetera asegurando ítems base equipables', () => {
+    const w = normalizeWallet({ coins: 42, equippedSkin: 'inexistente' });
+    expect(w.coins).toBe(42);
+    expect(w.equippedSkin).toBe('robot_default');
+    expect(w.equippedHat).toBe('hat_none');
   });
 });

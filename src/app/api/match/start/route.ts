@@ -45,9 +45,10 @@ export async function POST(request: Request) {
       .select('user_id, is_ready')
       .eq('room_id', roomId);
 
-    if (!players || players.length < 2) {
+    const minPlayers = room.is_ranked ? 3 : 2;
+    if (!players || players.length < minPlayers) {
       return NextResponse.json(
-        { error: 'Se necesitan al menos 2 jugadores para iniciar' },
+        { error: `Se necesitan al menos ${minPlayers} jugadores para iniciar` },
         { status: 400 }
       );
     }
@@ -95,7 +96,7 @@ export async function POST(request: Request) {
 
     const seed = Math.floor(Math.random() * 2_000_000_000);
     const showSeconds = Number(room.settings?.showSeconds ?? 4);
-    const hideSeconds = Number(room.settings?.hideSeconds ?? 12);
+    const hideSeconds = Number(room.settings?.hideSeconds ?? 7);
     const serverNowMs = Date.now();
     const showEndsAtMs = serverNowMs + showSeconds * 1000;
     const hideEndsAtMs = showEndsAtMs + hideSeconds * 1000;

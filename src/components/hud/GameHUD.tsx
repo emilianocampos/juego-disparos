@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, Crosshair, Skull, Sparkles, Maximize2, Minimize2 } from 'lucide-react';
+import { Eye, EyeOff, Crosshair, Skull, Sparkles, Maximize2, Minimize2, Video } from 'lucide-react';
 import { useGameStore } from '@/game/store/useGameStore';
 import { useSettingsStore, type GraphicsQuality } from '@/game/store/useSettingsStore';
 import { POWERUP_CATALOG } from '@/game/powerups/powerUpTypes';
@@ -16,19 +16,19 @@ const PHASE_META = {
     icon: Sparkles,
   },
   show: {
-    label: 'SHOW',
-    hint: '¡Memorizá dónde están tus rivales!',
+    label: 'VISIBLE',
+    hint: '¡Mirá cómo se mueven tus rivales antes de que desaparezcan!',
     color: 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200',
     icon: Eye,
   },
   hide: {
-    label: 'HIDE',
+    label: 'OCULTO',
     hint: 'Rivales ocultos · Movete, apuntá a ciegas y DISPARÁ',
     color: 'border-rose-500/60 bg-rose-500/20 text-rose-200',
     icon: EyeOff,
   },
   reveal: {
-    label: 'REVEAL',
+    label: 'REVELACIÓN',
     hint: '¡Láseres disparados!',
     color: 'border-amber-400/60 bg-amber-500/20 text-amber-200',
     icon: Crosshair,
@@ -58,6 +58,8 @@ export function GameHUD() {
   const winnerId = useGameStore((s) => s.winnerId);
   const bloomEnabled = useSettingsStore((s) => s.bloomEnabled);
   const setBloomEnabled = useSettingsStore((s) => s.setBloomEnabled);
+  const povEnabled = useSettingsStore((s) => s.povEnabled);
+  const togglePov = useSettingsStore((s) => s.togglePov);
   const quality = useSettingsStore((s) => s.quality);
   const setQuality = useSettingsStore((s) => s.setQuality);
 
@@ -157,6 +159,20 @@ export function GameHUD() {
   const alivePlayers = allPlayers.filter((p) => p.alive);
   const lockedCount = alivePlayers.filter((p) => p.locked).length;
   const me = players[localPlayerId];
+  const myKilledIds = lastResolution?.killsByShooter?.[localPlayerId] ?? [];
+  const otherEliminatedIds = (lastResolution?.eliminatedIds ?? []).filter(
+    (id) => !myKilledIds.includes(id)
+  );
+  const myCollectedTypes = Array.from(
+    new Set(
+      (lastResolution?.collectedPowerUps ?? [])
+        .filter((c) => c.userId === localPlayerId)
+        .map((c) => c.type)
+    )
+  );
+  const otherCollectedPowerUps = (lastResolution?.collectedPowerUps ?? []).filter(
+    (c) => c.userId !== localPlayerId
+  );
   const meta = PHASE_META[phase];
   const Icon = meta.icon;
 
@@ -226,9 +242,22 @@ export function GameHUD() {
           )}
         </div>
 
-        {/* Right: Audio, Quality, Bloom & Fullscreen */}
+        {/* Right: POV, Audio, Quality, Bloom & Fullscreen */}
         <div className="pointer-events-auto flex flex-col items-end gap-1.5">
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={togglePov}
+              title="Vista en primera persona (Tecla V)"
+              className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-black transition-colors cursor-pointer ${
+                povEnabled
+                  ? 'border-cyan-400 bg-cyan-400/25 text-cyan-200 shadow-[0_0_16px_rgba(0,229,255,0.35)]'
+                  : 'border-white/15 bg-slate-950/80 text-slate-200 hover:border-cyan-400/50'
+              }`}
+            >
+              <Video className="h-3.5 w-3.5" />
+              POV
+            </button>
             <AudioControls />
             <button
               type="button"
@@ -266,18 +295,36 @@ export function GameHUD() {
       {/* Reveal Killfeed + Shield / Power-Up Banner */}
       {phase === 'reveal' && lastResolution && (
         <div className="mx-auto mt-3 max-w-lg text-center space-y-1.5">
-          <div className="inline-block rounded-xl border border-white/15 bg-slate-950/85 px-4 py-2 text-xs font-bold text-white backdrop-blur-md">
-            {lastResolution.eliminatedIds.length === 0 ? (
-              <span className="text-cyan-300">¡Nadie cayó en esta ronda!</span>
-            ) : (
-              <span className="text-rose-300">
-                Eliminados:{' '}
-                {lastResolution.eliminatedIds
-                  .map((id) => players[id]?.username ?? id)
-                  .join(', ')}
+          {myKilledIds.length > 0 && (
+            <div>
+              <span className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/70 bg-amber-950/90 px-4 py-2 text-xs sm:text-sm font-black text-amber-300 shadow-[0_0_24px_rgba(251,191,36,0.35)] backdrop-blur-md">
+                <Crosshair className="h-4 w-4 text-amber-300" />
+                <span>
+                  Mataste a:{' '}
+                  <span className="text-white">
+                    {myKilledIds.map((id) => players[id]?.username ?? id).join(', ')}
+                  </span>
+                </span>
               </span>
-            )}
-          </div>
+            </div>
+          )}
+
+          {(lastResolution.eliminatedIds.length === 0 || otherEliminatedIds.length > 0) && (
+            <div>
+              <div className="inline-block rounded-xl border border-white/15 bg-slate-950/85 px-4 py-2 text-xs font-bold text-white backdrop-blur-md">
+                {lastResolution.eliminatedIds.length === 0 ? (
+                  <span className="text-cyan-300">¡Nadie cayó en esta ronda!</span>
+                ) : (
+                  <span className="text-rose-300">
+                    Eliminados:{' '}
+                    {otherEliminatedIds
+                      .map((id) => players[id]?.username ?? id)
+                      .join(', ')}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
 
           {(lastResolution.shieldBrokenIds?.length ?? 0) > 0 && (
             <div>
@@ -290,10 +337,29 @@ export function GameHUD() {
             </div>
           )}
 
-          {(lastResolution.collectedPowerUps?.length ?? 0) > 0 && (
+          {myCollectedTypes.length > 0 && (
+            <div>
+              <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/70 bg-emerald-950/90 px-4 py-2 text-xs sm:text-sm font-black text-emerald-300 shadow-[0_0_24px_rgba(16,185,129,0.35)] backdrop-blur-md">
+                <Sparkles className="h-4 w-4 text-emerald-300" />
+                <span>
+                  Obtuviste un:{' '}
+                  <span className="text-white">
+                    {myCollectedTypes
+                      .map(
+                        (type) =>
+                          `${POWERUP_CATALOG[type].icon} ${POWERUP_CATALOG[type].label}`
+                      )
+                      .join(', ')}
+                  </span>
+                </span>
+              </span>
+            </div>
+          )}
+
+          {otherCollectedPowerUps.length > 0 && (
             <div>
               <span className="inline-block rounded-xl border border-emerald-400/40 bg-emerald-950/85 px-3.5 py-1 text-[11px] font-bold text-emerald-200">
-                {(lastResolution.collectedPowerUps ?? [])
+                {otherCollectedPowerUps
                   .map(
                     (c) =>
                       `${players[c.userId]?.username ?? 'Piloto'} obtuvo ${POWERUP_CATALOG[c.type].icon} ${POWERUP_CATALOG[c.type].shortLabel}`
@@ -302,6 +368,16 @@ export function GameHUD() {
               </span>
             </div>
           )}
+        </div>
+      )}
+
+      {/* First-Person POV Center Crosshair Reticle */}
+      {povEnabled && me && me.alive && phase !== 'game_end' && (
+        <div className="pointer-events-none fixed inset-0 flex items-center justify-center">
+          <div className="relative flex h-7 w-7 items-center justify-center">
+            <span className="absolute h-1.5 w-1.5 rounded-full bg-cyan-300 shadow-[0_0_8px_#00e5ff]" />
+            <span className="absolute inset-0 rounded-full border border-cyan-300/45" />
+          </div>
         </div>
       )}
     </div>

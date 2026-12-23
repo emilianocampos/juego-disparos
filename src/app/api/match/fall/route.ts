@@ -55,13 +55,14 @@ export async function POST(request: Request) {
         .maybeSingle();
 
       let rankedResults = {};
+      let coinRewards = {};
       if (match && !match.ended_at) {
         await admin
           .from('matches')
           .update({ ended_at: new Date().toISOString(), winner_id: winnerId })
           .eq('id', match.id);
 
-        rankedResults = await finalizeMatchOnServer({
+        const finalized = await finalizeMatchOnServer({
           matchId: match.id,
           roomId,
           isRanked: Boolean(match.is_ranked),
@@ -69,12 +70,15 @@ export async function POST(request: Request) {
           isTie,
           participantIds,
         });
+        rankedResults = finalized.rankedResults;
+        coinRewards = finalized.coinRewards;
       }
 
       await broadcastEvent(`room:${roomId}`, 'match_ended', {
         winnerId,
         isTie,
         rankedResults,
+        coinRewards,
       });
 
       // Delete finished room immediately

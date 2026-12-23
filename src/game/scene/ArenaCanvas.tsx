@@ -12,6 +12,7 @@ import { PowerUpOrbs } from '@/game/scene/PowerUpOrbs';
 import { ExplosionSystem } from '@/game/scene/ExplosionSystem';
 import { CameraRig } from '@/game/scene/CameraRig';
 import { EnvironmentSky } from '@/game/scene/EnvironmentSky';
+import { GameLoader } from '@/components/ui/GameLoader';
 import { useGameStore, type ArenaPlayer } from '@/game/store/useGameStore';
 import { useSettingsStore } from '@/game/store/useSettingsStore';
 import { GAME_CONSTANTS } from '@/game/constants';
@@ -23,7 +24,10 @@ interface ArenaCanvasProps {
   onPlayerFall?: () => void;
 }
 
-const aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.85);
+const aimPlane = new THREE.Plane(
+  new THREE.Vector3(0, 1, 0),
+  -0.93 * GAME_CONSTANTS.CHARACTER_SCALE
+);
 const aimIntersect = new THREE.Vector3();
 
 /**
@@ -101,24 +105,42 @@ function AdaptivePerformanceMonitor({
 function LocalMovementController({ onPlayerFall }: { onPlayerFall?: () => void }) {
   const keysRef = useRef<Set<string>>(new Set());
   const fallTriggeredRoundRef = useRef<number>(-1);
+  const mouseMovedRef = useRef(false);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       keysRef.current.add(e.code);
+      if (e.code === 'KeyV' && !e.repeat) {
+        useSettingsStore.getState().togglePov();
+      }
     }
     function onKeyUp(e: KeyboardEvent) {
       keysRef.current.delete(e.code);
     }
+    function onMouseMove(e: MouseEvent) {
+      mouseMovedRef.current = true;
+      if (!useSettingsStore.getState().povEnabled) return;
+      const state = useGameStore.getState();
+      const me = state.players[state.localPlayerId];
+      if (!me || !me.alive || me.locked) return;
+      if (state.phase !== 'show' && state.phase !== 'hide') return;
+      if (Math.abs(e.movementX) > 0 && Math.abs(e.movementX) < 300) {
+        state.setLocalAimAngle(me.angle + e.movementX * 0.0052);
+      }
+    }
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('mousemove', onMouseMove);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('mousemove', onMouseMove);
     };
   }, []);
 
   useFrame((rootState, rawDelta) => {
     const state = useGameStore.getState();
+    const povEnabled = useSettingsStore.getState().povEnabled;
     const me = state.players[state.localPlayerId];
     if (!me || !me.alive || me.locked) return;
     if (state.phase !== 'show' && state.phase !== 'hide') return;
@@ -126,13 +148,30 @@ function LocalMovementController({ onPlayerFall }: { onPlayerFall?: () => void }
     const dt = Math.min(rawDelta, 0.05);
     const keys = keysRef.current;
 
-    let mx = state.moveVector.x;
-    let mz = state.moveVector.z;
+    let mx = 0;
+    let mz = 0;
 
-    if (keys.has('KeyW') || keys.has('ArrowUp')) mz -= 1;
-    if (keys.has('KeyS') || keys.has('ArrowDown')) mz += 1;
-    if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1;
-    if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1;
+    if (povEnabled) {
+      // Camera-relative movement in First-Person POV: W/Up = forward, S/Down = back, A/D = strafe
+      let forwardInput = -state.moveVector.z;
+      let rightInput = state.moveVector.x;
+      if (keys.has('KeyW') || keys.has('ArrowUp')) forwardInput += 1;
+      if (keys.has('KeyS') || keys.has('ArrowDown')) forwardInput -= 1;
+      if (keys.has('KeyD')) rightInput += 1;
+      if (keys.has('KeyA')) rightInput -= 1;
+
+      const cosA = Math.cos(me.angle);
+      const sinA = Math.sin(me.angle);
+      mx = forwardInput * cosA - rightInput * sinA;
+      mz = forwardInput * sinA + rightInput * cosA;
+    } else {
+      mx = state.moveVector.x;
+      mz = state.moveVector.z;
+      if (keys.has('KeyW') || keys.has('ArrowUp')) mz -= 1;
+      if (keys.has('KeyS') || keys.has('ArrowDown')) mz += 1;
+      if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1;
+      if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1;
+    }
 
     const mag = Math.hypot(mx, mz);
     if (mag > 0.05) {
@@ -164,8 +203,25 @@ function LocalMovementController({ onPlayerFall }: { onPlayerFall?: () => void }
       }
     }
 
-    // Desktop mouse aiming via raycast onto y=0.85 plane
-    if (rootState.pointer.x !== 0 || rootState.pointer.y !== 0) {
+    if (povEnabled) {
+      let turnDir = 0;
+      if (keys.has('KeyQ') || keys.has('ArrowLeft')) turnDir -= 1;
+      if (keys.has('KeyE') || keys.has('ArrowRight')) turnDir += 1;
+      if (turnDir !== 0) {
+        state.setLocalAimAngle(me.angle + turnDir * 2.5 * dt);
+      } else if (
+        mouseMovedRef.current &&
+        Math.abs(rootState.pointer.x) > 0.78 &&
+        rootState.pointer.y < 0.72
+      ) {
+        // Gentle continuous turn when desktop cursor sits near the left/right screen edge (excluding top HUD)
+        const edgeStrength = (Math.abs(rootState.pointer.x) - 0.78) / 0.22;
+        state.setLocalAimAngle(
+          me.angle + Math.sign(rootState.pointer.x) * edgeStrength * 2.2 * dt
+        );
+      }
+    } else if (rootState.pointer.x !== 0 || rootState.pointer.y !== 0) {
+      // Desktop mouse aiming via raycast onto y=0.85 plane
       rootState.raycaster.setFromCamera(rootState.pointer, rootState.camera);
       if (rootState.raycaster.ray.intersectPlane(aimPlane, aimIntersect)) {
         const angle = Math.atan2(aimIntersect.z - me.z, aimIntersect.x - me.x);
@@ -177,16 +233,32 @@ function LocalMovementController({ onPlayerFall }: { onPlayerFall?: () => void }
   return null;
 }
 
+/**
+ * Fires once Rapier WASM <Physics> has finished suspending and stepped its very first real 3D frame.
+ */
+function PhysicsFirstFrameProbe({ onReady }: { onReady: () => void }) {
+  const firedRef = useRef(false);
+  useFrame(() => {
+    if (!firedRef.current) {
+      firedRef.current = true;
+      onReady();
+    }
+  });
+  return null;
+}
+
 function ArenaSceneContent({
   effectiveQuality,
   isMobile,
   onAutoQualityChange,
   onPlayerFall,
+  onPhysicsReady,
 }: {
   effectiveQuality: 'low' | 'medium' | 'high';
   isMobile: boolean;
   onAutoQualityChange: (q: 'low' | 'medium' | 'high') => void;
   onPlayerFall?: () => void;
+  onPhysicsReady?: () => void;
 }) {
   const seed = useGameStore((s) => s.seed);
   const roundNumber = useGameStore((s) => s.roundNumber);
@@ -199,6 +271,7 @@ function ArenaSceneContent({
   const lastResolution = useGameStore((s) => s.lastResolution);
   const slowMoActive = useGameStore((s) => s.slowMoActive);
   const bloomEnabled = useSettingsStore((s) => s.bloomEnabled);
+  const povEnabled = useSettingsStore((s) => s.povEnabled);
 
   const livingPlayers = Object.values(players).filter((p) => p.alive);
   const localPlayer = players[localPlayerId];
@@ -219,6 +292,7 @@ function ArenaSceneContent({
 
       <Suspense fallback={null}>
         <Physics gravity={[0, -18, 0]} timeStep={slowMoActive ? 1 / 140 : 'vary'}>
+          {onPhysicsReady && <PhysicsFirstFrameProbe onReady={onPhysicsReady} />}
           <OctagonFloor seed={seed} roundNumber={roundNumber} />
           <ExplosionSystem eliminations={eliminations} />
           {/* Kinematic colliders for living players so walking over dead ragdolls kicks them! */}
@@ -239,6 +313,12 @@ function ArenaSceneContent({
           key={player.id}
           player={player}
           isLocal={player.id === localPlayerId}
+          isFirstPerson={
+            povEnabled &&
+            player.id === localPlayerId &&
+            player.alive &&
+            phase !== 'game_end'
+          }
           phase={phase}
           ghost={ghosts[player.id]}
           localHasRadar={localHasRadar}
@@ -264,6 +344,8 @@ export function ArenaCanvas({ onFireShot, onPlayerFall }: ArenaCanvasProps) {
   const qualitySetting = useSettingsStore((s) => s.quality);
   const [isMobile, setIsMobile] = useState(false);
   const [autoQuality, setAutoQuality] = useState<'low' | 'medium' | 'high'>('high');
+  const [webglReady, setWebglReady] = useState(false);
+  const [physicsReady, setPhysicsReady] = useState(false);
 
   useEffect(() => {
     const checkMobile = () => {
@@ -303,6 +385,9 @@ export function ArenaCanvas({ onFireShot, onPlayerFall }: ArenaCanvasProps) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onFireShot]);
 
+  const arenaProgress = (webglReady ? 50 : 15) + (physicsReady ? 50 : 0);
+  const arenaFullyReady = webglReady && physicsReady;
+
   return (
     <div
       className="relative h-full w-full game-canvas-lock"
@@ -313,10 +398,26 @@ export function ArenaCanvas({ onFireShot, onPlayerFall }: ArenaCanvasProps) {
         }
       }}
     >
+      <GameLoader
+        visible={!arenaFullyReady}
+        progress={arenaProgress}
+        subtitle={
+          !webglReady
+            ? 'Inicializando contexto GPU WebGL 3D...'
+            : !physicsReady
+              ? 'Instanciando motor de físicas Rapier WASM...'
+              : '¡Arena 3D lista!'
+        }
+        tasks={[
+          { id: 'gpu', label: ' Escena y Shaders WebGL', done: webglReady },
+          { id: 'wasm', label: 'Físicas Rapier WASM', done: physicsReady },
+        ]}
+      />
       <Canvas
         shadows={effectiveQuality !== 'low'}
         dpr={[1, maxDpr]}
-        camera={{ fov: 44, near: 0.5, far: 250, position: [0, 33, 29] }}
+        camera={{ fov: 44, near: 0.12, far: 250, position: [0, 33, 29] }}
+        onCreated={() => setWebglReady(true)}
         gl={{
           antialias: effectiveQuality === 'high' && !isMobile,
           powerPreference: 'high-performance',
@@ -328,6 +429,7 @@ export function ArenaCanvas({ onFireShot, onPlayerFall }: ArenaCanvasProps) {
           isMobile={isMobile}
           onAutoQualityChange={setAutoQuality}
           onPlayerFall={onPlayerFall}
+          onPhysicsReady={() => setPhysicsReady(true)}
         />
       </Canvas>
     </div>

@@ -7,6 +7,7 @@ import {
   computeOctagonRayBounce,
   DOUBLE_LASER_SPREAD_RAD,
 } from '@/game/math/raycast';
+import { generateRoundPowerUps } from '@/game/powerups/powerUpTypes';
 
 describe('Hit-detection (rayo vs círculo)', () => {
   it('detecta impacto directo al centro del rival', () => {
@@ -128,5 +129,23 @@ describe('Hit-detection (rayo vs círculo)', () => {
     );
 
     expect(resolution.eliminatedIds).toEqual(['p2']);
+  });
+
+  it('Radar aparece con ~3% de probabilidad por ronda sin duplicar potenciadores', () => {
+    const totalRounds = 5000;
+    let radarRounds = 0;
+
+    for (let s = 1; s <= totalRounds; s++) {
+      const orbs = generateRoundPowerUps(1, 21, s * 104729);
+      const types = orbs.map((o) => o.type);
+      expect(new Set(types).size).toBe(types.length);
+      if (types.includes('radar')) {
+        radarRounds += 1;
+      }
+    }
+
+    const ratio = radarRounds / totalRounds;
+    expect(ratio).toBeGreaterThan(0.02);
+    expect(ratio).toBeLessThan(0.04);
   });
 });

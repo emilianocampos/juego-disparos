@@ -150,8 +150,8 @@ export async function POST(request: Request) {
         .update({ ended_at: new Date().toISOString(), winner_id: winnerId })
         .eq('id', matchId);
 
-      // Award authoritative casual points (+ Ranked LP if ranked) before deleting room
-      const rankedResults = await finalizeMatchOnServer({
+      // Award authoritative casual points, coins (+ Ranked LP if ranked) before deleting room
+      const { rankedResults, coinRewards } = await finalizeMatchOnServer({
         matchId,
         roomId,
         isRanked: Boolean(matchInfo?.is_ranked),
@@ -172,6 +172,7 @@ export async function POST(request: Request) {
         winnerId,
         isTie,
         rankedResults,
+        coinRewards,
       });
 
       // Delete this finished room and any leftover finished rooms immediately
@@ -219,7 +220,7 @@ export async function POST(request: Request) {
     }
 
     const showSeconds = Number(room?.settings?.showSeconds ?? 4);
-    const hideSeconds = Number(room?.settings?.hideSeconds ?? 12);
+    const hideSeconds = Number(room?.settings?.hideSeconds ?? GAME_CONSTANTS.HIDE_PHASE_SECONDS);
     const nextShowEndsAtMs = revealEndsAtMs + showSeconds * 1000;
     const nextHideEndsAtMs = nextShowEndsAtMs + hideSeconds * 1000;
 

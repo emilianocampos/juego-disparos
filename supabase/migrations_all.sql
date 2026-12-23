@@ -24,7 +24,7 @@ create table if not exists public.rooms (
   host_id uuid references public.profiles(id) on delete set null,
   max_players int not null default 3 check (max_players between 2 and 8),
   status text not null default 'lobby' check (status in ('lobby', 'playing', 'finished')),
-  settings jsonb not null default '{"showSeconds": 4, "hideSeconds": 12, "hitboxRadius": 0.65}'::jsonb,
+  settings jsonb not null default '{"showSeconds": 4, "hideSeconds": 7, "hitboxRadius": 0.65}'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );

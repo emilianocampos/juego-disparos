@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createClient as createServerSupabase } from '@/lib/supabase/server';
 import { broadcastEvent, getAdminClient } from '@/lib/supabase/admin';
 import { finalizeMatchOnServer } from '@/lib/game/finalizeMatchServer';
+import { getEquippedCosmeticsForUsers } from '@/lib/game/walletServer';
 
 async function fetchNormalizedMembers(roomId: string) {
   const admin = getAdminClient();
@@ -11,11 +12,18 @@ async function fetchNormalizedMembers(roomId: string) {
     .eq('room_id', roomId)
     .order('joined_at', { ascending: true });
 
-  return (data ?? []).map((row) => ({
+  const rows = data ?? [];
+  const cosmeticsMap = await getEquippedCosmeticsForUsers(
+    rows.map((r) => r.user_id as string)
+  );
+
+  return rows.map((row) => ({
     user_id: row.user_id,
     is_ready: row.is_ready,
     is_alive: row.is_alive,
     score_in_match: row.score_in_match,
+    skinId: cosmeticsMap[row.user_id]?.skinId,
+    hatId: cosmeticsMap[row.user_id]?.hatId,
     profile: Array.isArray(row.profile) ? row.profile[0] ?? null : row.profile,
   }));
 }
@@ -114,13 +122,14 @@ export async function POST(request: Request) {
             .maybeSingle();
 
           let rankedResults = {};
+          let coinRewards = {};
           if (match && !match.ended_at) {
             await admin
               .from('matches')
               .update({ ended_at: new Date().toISOString(), winner_id: winnerId })
               .eq('id', match.id);
 
-            rankedResults = await finalizeMatchOnServer({
+            const finalized = await finalizeMatchOnServer({
               matchId: match.id,
               roomId: room.id,
               isRanked: Boolean(match.is_ranked),
@@ -129,12 +138,15 @@ export async function POST(request: Request) {
               participantIds,
               abandonedUserIds: [user.id],
             });
+            rankedResults = finalized.rankedResults;
+            coinRewards = finalized.coinRewards;
           }
 
           await broadcastEvent(`room:${room.id}`, 'match_ended', {
             winnerId,
             isTie,
             rankedResults,
+            coinRewards,
           });
 
           await admin.from('room_players').delete().eq('room_id', room.id);
@@ -205,7 +217,7 @@ export async function POST(request: Request) {
       if (typeof body.hideSeconds === 'number') {
         updates.settings = {
           ...room.settings,
-          hideSeconds: Math.max(6, Math.min(20, body.hideSeconds)),
+          hideSeconds: Math.max(5, Math.min(20, body.hideSeconds)),
         };
       }
 

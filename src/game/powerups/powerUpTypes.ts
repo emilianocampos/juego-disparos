@@ -60,7 +60,7 @@ export const POWERUP_CATALOG: Record<PowerUpType, PowerUpMeta> = {
     type: 'radar',
     label: 'Radar Térmico',
     shortLabel: 'RADAR',
-    description: 'Revela la posición real de los rivales ocultos durante HIDE.',
+    description: 'Revela la posición real de los rivales durante la fase Oculto.',
     color: '#FACC15',
     icon: '📡',
   },
@@ -74,17 +74,19 @@ export const POWERUP_CATALOG: Record<PowerUpType, PowerUpMeta> = {
   },
 };
 
-const ALL_POWERUP_TYPES: PowerUpType[] = [
+const STANDARD_POWERUP_TYPES: PowerUpType[] = [
   'shield',
   'double_laser',
   'ricochet',
-  'radar',
   'overcharge',
 ];
+
+export const RADAR_SPAWN_PROBABILITY = 0.03;
 
 /**
  * Deterministically spawns 3 floating power-ups (2 on tiny late-game rings)
  * at random well-separated positions inside the active octagonal floor.
+ * Radar has a 3% probability of spawning in a round.
  */
 export function generateRoundPowerUps(
   roundNumber: number,
@@ -95,8 +97,8 @@ export function generateRoundPowerUps(
   const count = activeRadius <= 14 ? 2 : 3;
   const result: ArenaPowerUp[] = [];
 
-  // Shuffle types deterministically so a round spawns varied power-ups
-  const pool = [...ALL_POWERUP_TYPES];
+  // Shuffle standard types deterministically so a round spawns varied power-ups
+  const pool = [...STANDARD_POWERUP_TYPES];
   for (let i = pool.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     const tmp = pool[i];
@@ -104,8 +106,14 @@ export function generateRoundPowerUps(
     pool[j] = tmp;
   }
 
+  const selectedTypes = pool.slice(0, count);
+  if (rng() < RADAR_SPAWN_PROBABILITY) {
+    const radarSlot = Math.floor(rng() * count);
+    selectedTypes[radarSlot] = 'radar';
+  }
+
   for (let i = 0; i < count; i++) {
-    const type = pool[i % pool.length];
+    const type = selectedTypes[i];
     let bestX = 0;
     let bestZ = 0;
 

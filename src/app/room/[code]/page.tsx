@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
 import { broadcastEvent, getAdminClient } from '@/lib/supabase/admin';
 import { RoomClient, type RoomMember } from '@/components/room/RoomClient';
+import { getEquippedCosmeticsForUsers } from '@/lib/game/walletServer';
 import type { Profile, Room } from '@/lib/supabase/types';
 
 export default async function RoomPage({
@@ -105,11 +106,16 @@ export default async function RoomPage({
     .eq('room_id', room.id)
     .order('joined_at', { ascending: true });
 
+  const memberUserIds = (membersData ?? []).map((row) => row.user_id as string);
+  const cosmeticsMap = await getEquippedCosmeticsForUsers(memberUserIds);
+
   const initialMembers = (membersData ?? []).map((row) => ({
     user_id: row.user_id,
     is_ready: row.is_ready,
     is_alive: row.is_alive,
     score_in_match: row.score_in_match,
+    skinId: cosmeticsMap[row.user_id]?.skinId,
+    hatId: cosmeticsMap[row.user_id]?.hatId,
     profile: Array.isArray(row.profile) ? row.profile[0] ?? null : row.profile,
   })) as RoomMember[];
 
