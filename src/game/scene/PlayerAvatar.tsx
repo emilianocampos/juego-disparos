@@ -121,7 +121,7 @@ export function PlayerAvatar({ player, isLocal, phase, ghost }: PlayerAvatarProp
               <meshStandardMaterial color="#111827" roughness={0.42} metalness={0.35} />
             </mesh>
             {/* Boot */}
-            <mesh position={[0.04, -0.49, 0]} castShadow>
+            <mesh position={[0.04, -0.49, 0]}>
               <boxGeometry args={[0.24, 0.14, 0.17]} />
               <meshStandardMaterial color="#090d16" roughness={0.5} metalness={0.5} />
             </mesh>
@@ -134,7 +134,7 @@ export function PlayerAvatar({ player, isLocal, phase, ghost }: PlayerAvatarProp
               <meshStandardMaterial color="#111827" roughness={0.42} metalness={0.35} />
             </mesh>
             {/* Boot */}
-            <mesh position={[0.04, -0.49, 0]} castShadow>
+            <mesh position={[0.04, -0.49, 0]}>
               <boxGeometry args={[0.24, 0.14, 0.17]} />
               <meshStandardMaterial color="#090d16" roughness={0.5} metalness={0.5} />
             </mesh>
@@ -178,12 +178,12 @@ export function PlayerAvatar({ player, isLocal, phase, ghost }: PlayerAvatarProp
             {/* RIGHT ARM + HAND (extending forward to hold pistol) */}
             <group position={[0.08, 1.0, 0.25]}>
               {/* Upper & forearm */}
-              <mesh position={[0.2, -0.05, -0.06]} rotation={[0, 0.25, 0]} castShadow>
+              <mesh position={[0.2, -0.05, -0.06]} rotation={[0, 0.25, 0]}>
                 <boxGeometry args={[0.42, 0.13, 0.13]} />
                 <meshStandardMaterial color="#111827" roughness={0.4} metalness={0.4} />
               </mesh>
               {/* Right hand gripping pistol handle */}
-              <mesh position={[0.42, -0.08, -0.14]} castShadow>
+              <mesh position={[0.42, -0.08, -0.14]}>
                 <boxGeometry args={[0.12, 0.12, 0.12]} />
                 <meshStandardMaterial color="#1f2937" roughness={0.5} metalness={0.3} />
               </mesh>
@@ -191,12 +191,12 @@ export function PlayerAvatar({ player, isLocal, phase, ghost }: PlayerAvatarProp
 
             {/* LEFT ARM + SUPPORT HAND (tactical two-hand pistol grip) */}
             <group position={[0.08, 1.0, -0.25]}>
-              <mesh position={[0.2, -0.06, 0.16]} rotation={[0, -0.45, 0]} castShadow>
+              <mesh position={[0.2, -0.06, 0.16]} rotation={[0, -0.45, 0]}>
                 <boxGeometry args={[0.44, 0.13, 0.13]} />
                 <meshStandardMaterial color="#111827" roughness={0.4} metalness={0.4} />
               </mesh>
               {/* Left support hand */}
-              <mesh position={[0.39, -0.08, 0.31]} castShadow>
+              <mesh position={[0.39, -0.08, 0.31]}>
                 <boxGeometry args={[0.11, 0.11, 0.11]} />
                 <meshStandardMaterial color="#1f2937" roughness={0.5} metalness={0.3} />
               </mesh>
@@ -205,12 +205,12 @@ export function PlayerAvatar({ player, isLocal, phase, ghost }: PlayerAvatarProp
             {/* SCI-FI LASER PISTOL (animated kickback + muzzle rise) */}
             <group ref={pistolRef} position={[0.52, 0.92, 0.08]}>
               {/* Pistol grip */}
-              <mesh position={[-0.04, -0.1, 0]} rotation={[0, 0, -0.2]} castShadow>
+              <mesh position={[-0.04, -0.1, 0]} rotation={[0, 0, -0.2]}>
                 <boxGeometry args={[0.1, 0.18, 0.07]} />
                 <meshStandardMaterial color="#0f172a" roughness={0.5} metalness={0.7} />
               </mesh>
               {/* Pistol slide / barrel */}
-              <mesh position={[0.1, 0.01, 0]} castShadow>
+              <mesh position={[0.1, 0.01, 0]}>
                 <boxGeometry args={[0.38, 0.11, 0.08]} />
                 <meshStandardMaterial color="#1e293b" roughness={0.3} metalness={0.85} />
               </mesh>

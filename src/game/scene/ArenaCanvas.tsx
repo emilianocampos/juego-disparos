@@ -169,10 +169,12 @@ function LocalMovementController({ onPlayerFall }: { onPlayerFall?: () => void }
 
 function ArenaSceneContent({
   effectiveQuality,
+  isMobile,
   onAutoQualityChange,
   onPlayerFall,
 }: {
   effectiveQuality: 'low' | 'medium' | 'high';
+  isMobile: boolean;
   onAutoQualityChange: (q: 'low' | 'medium' | 'high') => void;
   onPlayerFall?: () => void;
 }) {
@@ -190,7 +192,7 @@ function ArenaSceneContent({
 
   return (
     <>
-      <EnvironmentSky />
+      <EnvironmentSky isMobile={isMobile} quality={effectiveQuality} />
       <CameraRig />
       <LocalMovementController onPlayerFall={onPlayerFall} />
       <AdaptivePerformanceMonitor onQualityChange={onAutoQualityChange} />
@@ -218,7 +220,7 @@ function ArenaSceneContent({
         />
       ))}
 
-      {bloomEnabled && effectiveQuality !== 'low' && (
+      {bloomEnabled && effectiveQuality !== 'low' && (!isMobile || effectiveQuality === 'high') && (
         <EffectComposer multisampling={0}>
           <Bloom
             intensity={0.7}
@@ -234,10 +236,35 @@ function ArenaSceneContent({
 
 export function ArenaCanvas({ onFireShot, onPlayerFall }: ArenaCanvasProps) {
   const qualitySetting = useSettingsStore((s) => s.quality);
+  const [isMobile, setIsMobile] = useState(false);
   const [autoQuality, setAutoQuality] = useState<'low' | 'medium' | 'high'>('high');
 
+  useEffect(() => {
+    const checkMobile = () => {
+      const mobile =
+        window.matchMedia('(pointer: coarse)').matches ||
+        navigator.maxTouchPoints > 0 ||
+        window.innerWidth < 900;
+      setIsMobile(mobile);
+      if (mobile) {
+        setAutoQuality('medium');
+      }
+    };
+    checkMobile();
+    window.addEventListener('resize', checkMobile);
+    return () => window.removeEventListener('resize', checkMobile);
+  }, []);
+
   const effectiveQuality = qualitySetting === 'auto' ? autoQuality : qualitySetting;
-  const maxDpr = effectiveQuality === 'low' ? 1 : effectiveQuality === 'medium' ? 1.5 : 2;
+  const maxDpr = isMobile
+    ? effectiveQuality === 'low'
+      ? 1
+      : 1.25
+    : effectiveQuality === 'low'
+      ? 1
+      : effectiveQuality === 'medium'
+        ? 1.5
+        : 2;
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -253,8 +280,9 @@ export function ArenaCanvas({ onFireShot, onPlayerFall }: ArenaCanvasProps) {
   return (
     <div
       className="relative h-full w-full game-canvas-lock"
-      onMouseDown={(e) => {
-        if (e.button === 0) {
+      onPointerDown={(e) => {
+        // Only desktop mouse left-click fires directly; mobile uses the dedicated DISPARAR button!
+        if (e.pointerType === 'mouse' && e.button === 0) {
           onFireShot?.();
         }
       }}
@@ -263,10 +291,15 @@ export function ArenaCanvas({ onFireShot, onPlayerFall }: ArenaCanvasProps) {
         shadows={effectiveQuality !== 'low'}
         dpr={[1, maxDpr]}
         camera={{ fov: 44, near: 0.5, far: 450, position: [0, 56, 49] }}
-        gl={{ antialias: effectiveQuality !== 'low', powerPreference: 'high-performance' }}
+        gl={{
+          antialias: effectiveQuality === 'high' && !isMobile,
+          powerPreference: 'high-performance',
+          stencil: false,
+        }}
       >
         <ArenaSceneContent
           effectiveQuality={effectiveQuality}
+          isMobile={isMobile}
           onAutoQualityChange={setAutoQuality}
           onPlayerFall={onPlayerFall}
         />

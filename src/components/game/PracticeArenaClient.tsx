@@ -290,11 +290,11 @@ export function PracticeArenaClient({ username }: { username: string }) {
       <RotateDeviceOverlay />
       <TutorialTour active={showTutorial} onComplete={handleTutorialComplete} />
 
-      {/* Back to lobby & bot count selector */}
-      <div className="fixed left-3 bottom-36 sm:bottom-6 sm:left-40 z-20 flex items-center gap-2">
+      {/* Back to lobby & bot count selector (placed cleanly below top-left HUD so it never overlaps mobile joystick) */}
+      <div className="fixed left-3 top-20 sm:top-auto sm:bottom-6 sm:left-44 z-20 flex items-center gap-1.5 safe-x">
         <Link
           href="/lobby"
-          className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/80 px-3 py-1.5 text-xs font-bold text-slate-200 hover:border-cyan-400/50 backdrop-blur-md"
+          className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-slate-950/80 px-2.5 py-1.5 text-[11px] font-bold text-slate-200 hover:border-cyan-400/50 backdrop-blur-md"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           Lobby
@@ -303,11 +303,11 @@ export function PracticeArenaClient({ username }: { username: string }) {
           aria-label="Cantidad de bots"
           value={botCount}
           onChange={(e) => setBotCount(Number(e.target.value))}
-          className="rounded-xl border border-white/15 bg-slate-950/80 px-2.5 py-1.5 text-xs font-bold text-cyan-200 backdrop-blur-md"
+          className="rounded-xl border border-white/15 bg-slate-950/80 px-2 py-1.5 text-[11px] font-bold text-cyan-200 backdrop-blur-md"
         >
           {[1, 2, 3, 4, 5, 6, 7].map((n) => (
             <option key={n} value={n} className="bg-slate-950">
-              {n + 1} jugadores
+              {n + 1} jug.
             </option>
           ))}
         </select>

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { AvatarBadge } from '@/components/ui/AvatarBadge';
+import { RankBadge } from '@/components/ranked/RankBadge';
 import { ShareInviteButton } from '@/components/lobby/ShareInviteButton';
 import { ArenaCanvas } from '@/game/scene/ArenaCanvas';
 import { GameHUD } from '@/components/hud/GameHUD';
@@ -23,6 +24,7 @@ import { RotateDeviceOverlay } from '@/components/hud/RotateDeviceOverlay';
 import { useGameStore, type ArenaPlayer } from '@/game/store/useGameStore';
 import type { Profile, Room } from '@/lib/supabase/types';
 import type { RoundResolution } from '@/game/math/raycast';
+import type { RankedOutcomeSummary } from '@/lib/game/finalizeMatchServer';
 
 const PLAYER_COLORS = [
   '#00E5FF',
@@ -36,18 +38,10 @@ const PLAYER_COLORS = [
 ];
 
 async function invokeAuthoritative(
-  edgeFn: string,
+  _edgeFn: string,
   apiPath: string,
   body: Record<string, unknown>
 ) {
-  try {
-    const supabase = createClient();
-    const { data, error } = await supabase.functions.invoke(edgeFn, { body });
-    if (!error && data) return data;
-  } catch {
-    // Fallback to Next.js authoritative API route
-  }
-
   const res = await fetch(apiPath, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -95,6 +89,8 @@ export function RoomClient({
   const [starting, setStarting] = useState(false);
   const [togglingReady, setTogglingReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [myRankedOutcome, setMyRankedOutcome] = useState<RankedOutcomeSummary | null>(null);
+  const rankedAutoReadySentRef = useRef(false);
   const membersRef = useRef<RoomMember[]>(initialMembers);
   useEffect(() => {
     membersRef.current = members;
@@ -280,6 +276,9 @@ export function RoomClient({
       })
       .on('broadcast', { event: 'match_ended' }, ({ payload }) => {
         pendingNextRoundRef.current = null;
+        if (payload?.rankedResults?.[currentUser.id]) {
+          setMyRankedOutcome(payload.rankedResults[currentUser.id] as RankedOutcomeSummary);
+        }
         // Let the falling player watch their character plunge down the abyss before showing the modal
         setTimeout(() => {
           useGameStore
@@ -288,7 +287,7 @@ export function RoomClient({
         }, 2900);
         setTimeout(() => {
           router.replace('/lobby');
-        }, 8200);
+        }, 9000);
       })
       .on('broadcast', { event: 'reveal' }, ({ payload }) => {
         const offset = (payload.serverNowMs as number) - Date.now();
@@ -300,6 +299,9 @@ export function RoomClient({
 
         if (payload.matchEnded) {
           pendingNextRoundRef.current = null;
+          if (payload?.rankedResults?.[currentUser.id]) {
+            setMyRankedOutcome(payload.rankedResults[currentUser.id] as RankedOutcomeSummary);
+          }
           setTimeout(() => {
             useGameStore
               .getState()
@@ -307,7 +309,7 @@ export function RoomClient({
           }, 3200);
           setTimeout(() => {
             router.replace('/lobby');
-          }, 8500);
+          }, 9500);
         } else if (payload.nextRound) {
           pendingNextRoundRef.current = payload.nextRound as NextRoundPayload;
         }
@@ -318,6 +320,19 @@ export function RoomClient({
             userId: currentUser.id,
             username: currentUser.username,
           });
+          // In Ranked rooms, automatically confirm Ready as soon as this device connects!
+          if (room.is_ranked && room.status === 'lobby' && !rankedAutoReadySentRef.current) {
+            rankedAutoReadySentRef.current = true;
+            await fetch('/api/room/action', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                roomId: room.id,
+                action: 'toggle_ready',
+                isReady: true,
+              }),
+            }).catch(() => {});
+          }
           // Sync latest member list right on join so existing players & newcomers are in sync
           refreshMembers();
         }
@@ -536,11 +551,12 @@ export function RoomClient({
   }, [room.id]);
 
   // Auto-start as soon as ALL players in the room (>= 2) have marked Ready!
+  // In Ranked rooms, any connected player can trigger the atomic start guard once all devices connected.
   useEffect(() => {
     if (
       room.status === 'lobby' &&
       allReady &&
-      isHost &&
+      (isHost || room.is_ranked) &&
       !starting &&
       !autoStartTriggeredRef.current
     ) {
@@ -550,7 +566,7 @@ export function RoomClient({
     if (!allReady) {
       autoStartTriggeredRef.current = false;
     }
-  }, [allReady, handleStartMatch, isHost, room.status, starting]);
+  }, [allReady, handleStartMatch, isHost, room.is_ranked, room.status, starting]);
 
   const handleLocalFall = useCallback(async () => {
     const state = useGameStore.getState();
@@ -589,6 +605,46 @@ export function RoomClient({
                   La sala se cerró automáticamente. Volviendo al Lobby...
                 </p>
               </div>
+
+              {myRankedOutcome && (
+                <div className="rounded-xl border border-rose-400/35 bg-[#070b18] p-3.5 text-left space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <RankBadge
+                      tier={myRankedOutcome.tierAfter}
+                      division={myRankedOutcome.divisionAfter}
+                      lp={
+                        myRankedOutcome.tierAfter !== 'unranked'
+                          ? myRankedOutcome.lpAfter
+                          : undefined
+                      }
+                      size="sm"
+                    />
+                    {myRankedOutcome.tierAfter === 'unranked' ? (
+                      <span className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-xs font-black text-amber-200">
+                        Ubicación {10 - myRankedOutcome.placementGamesLeftAfter}/10
+                      </span>
+                    ) : (
+                      <span
+                        className={`rounded-lg px-2.5 py-1 font-mono text-sm font-black ${
+                          myRankedOutcome.lpDelta >= 0
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-rose-500/20 text-rose-300'
+                        }`}
+                      >
+                        {myRankedOutcome.lpDelta >= 0
+                          ? `+${myRankedOutcome.lpDelta} LP`
+                          : `${myRankedOutcome.lpDelta} LP`}
+                      </span>
+                    )}
+                  </div>
+                  {myRankedOutcome.promotedTier && (
+                    <p className="text-center text-xs font-black uppercase tracking-wider text-amber-300">
+                      ★ ¡Ascendiste de Rango! ★
+                    </p>
+                  )}
+                </div>
+              )}
+
               <button
                 type="button"
                 onClick={() => router.replace('/lobby')}

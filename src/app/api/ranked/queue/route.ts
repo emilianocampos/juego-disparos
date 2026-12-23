@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import { createClient as createSupabaseAdmin } from '@supabase/supabase-js';
 import { createClient as createServerSupabase } from '@/lib/supabase/server';
+import { getAdminClient } from '@/lib/supabase/admin';
 
 const TIER_ORDER = [
   'unranked',
@@ -34,17 +34,6 @@ function generateRankedCode(): string {
   return out;
 }
 
-function getAdminClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !serviceKey) {
-    throw new Error('Faltan credenciales de servidor Supabase.');
-  }
-  return createSupabaseAdmin(url, serviceKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-}
-
 export async function POST(request: Request) {
   try {
     const supabase = await createServerSupabase();
@@ -67,38 +56,57 @@ export async function POST(request: Request) {
       return NextResponse.json({ left: true });
     }
 
-    // Check if another queued player just matched us into a fresh ranked room (last 2 min)
-    if (action === 'poll') {
-      const twoMinAgo = new Date(Date.now() - 120_000).toISOString();
-      const { data: recentMembership } = await admin
-        .from('room_players')
-        .select('room_id, rooms!inner(id, code, is_ranked, status, created_at)')
-        .eq('user_id', user.id)
-        .gte('joined_at', twoMinAgo)
-        .order('joined_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
+    // Check on BOTH join & poll if another queued player just matched us into an active Ranked room
+    const ninetySecAgo = new Date(Date.now() - 90_000).toISOString();
+    const { data: recentMembership } = await admin
+      .from('room_players')
+      .select('room_id, is_alive, rooms!inner(id, code, is_ranked, status, created_at)')
+      .eq('user_id', user.id)
+      .gte('joined_at', ninetySecAgo)
+      .order('joined_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
-      const roomInfo = recentMembership?.rooms as unknown as
-        | { id: string; code: string; is_ranked: boolean; status: string }
-        | undefined;
+    const roomInfo = recentMembership?.rooms as unknown as
+      | { id: string; code: string; is_ranked: boolean; status: string }
+      | undefined;
 
-      if (roomInfo?.is_ranked && roomInfo.status === 'lobby') {
-        await admin.from('matchmaking_queue').delete().eq('user_id', user.id);
-        return NextResponse.json({
-          matched: true,
-          roomId: roomInfo.id,
-          roomCode: roomInfo.code,
-        });
-      }
+    if (
+      roomInfo?.is_ranked &&
+      (roomInfo.status === 'lobby' ||
+        (roomInfo.status === 'playing' && recentMembership?.is_alive))
+    ) {
+      await admin.from('matchmaking_queue').delete().eq('user_id', user.id);
+      return NextResponse.json({
+        matched: true,
+        roomId: roomInfo.id,
+        roomCode: roomInfo.code,
+      });
     }
 
-    // Active season
-    const { data: season } = await admin
+    // Ensure an active season exists (auto-seed Season 1 if missing)
+    let { data: season } = await admin
       .from('seasons')
       .select('id')
       .eq('is_active', true)
-      .single();
+      .maybeSingle();
+
+    if (!season) {
+      const { data: createdSeason } = await admin
+        .from('seasons')
+        .upsert(
+          {
+            name: 'Temporada 1: Génesis Neón',
+            starts_at: new Date().toISOString(),
+            ends_at: new Date(Date.now() + 56 * 24 * 3600 * 1000).toISOString(),
+            is_active: true,
+          },
+          { onConflict: 'name' }
+        )
+        .select('id')
+        .maybeSingle();
+      season = createdSeason;
+    }
 
     if (!season) {
       return NextResponse.json(
@@ -135,14 +143,16 @@ export async function POST(request: Request) {
 
     const myMmr = rankedProfile?.mmr ?? 1000;
     const myTier = rankedProfile?.tier ?? 'unranked';
+    const nowIso = new Date().toISOString();
 
     if (action === 'join') {
       await admin.from('matchmaking_queue').upsert({
         user_id: user.id,
         mmr: myMmr,
         tier: myTier,
-        joined_at: new Date().toISOString(),
-        search_window: 100,
+        joined_at: nowIso,
+        updated_at: nowIso,
+        search_window: 120,
       });
     } else {
       const { data: existing } = await admin
@@ -155,19 +165,29 @@ export async function POST(request: Request) {
         const elapsedSec = Math.floor(
           (Date.now() - new Date(existing.joined_at).getTime()) / 1000
         );
-        const nextWindow = Math.min(500, 100 + Math.floor(elapsedSec / 10) * 75);
+        const nextWindow = Math.min(800, 120 + Math.floor(elapsedSec / 8) * 90);
         await admin
           .from('matchmaking_queue')
-          .update({ search_window: nextWindow, updated_at: new Date().toISOString() })
+          .update({ search_window: nextWindow, updated_at: nowIso })
           .eq('user_id', user.id);
+      } else {
+        // Re-insert if cleaned up while still polling
+        await admin.from('matchmaking_queue').upsert({
+          user_id: user.id,
+          mmr: myMmr,
+          tier: myTier,
+          joined_at: nowIso,
+          updated_at: nowIso,
+          search_window: 150,
+        });
       }
     }
 
-    // Clean up stale queue entries (> 3 minutes without poll)
-    const staleCutoff = new Date(Date.now() - 180_000).toISOString();
+    // Clean up abandoned queue entries (> 45s without poll heartbeat)
+    const staleCutoff = new Date(Date.now() - 45_000).toISOString();
     await admin.from('matchmaking_queue').delete().lt('updated_at', staleCutoff);
 
-    // Fetch all players currently searching for a ranked match
+    // Fetch all live players currently searching for a ranked match
     const { data: queueRows } = await admin
       .from('matchmaking_queue')
       .select('*')
@@ -178,20 +198,48 @@ export async function POST(request: Request) {
       return NextResponse.json({ matched: false, queueSize: 0 });
     }
 
+    const myElapsedSec = Math.floor(
+      (Date.now() - new Date(me.joined_at).getTime()) / 1000
+    );
+
     const candidates = queueRows.filter((other) => {
       if (other.user_id === me.user_id) return true;
       const allowedDiff = Math.max(me.search_window, other.search_window);
-      return (
-        Math.abs(other.mmr - me.mmr) <= allowedDiff &&
-        tiersCompatible(me.tier, other.tier)
-      );
+      // After 20s in queue, relax tier adjacency up to 2 tiers so small player pools still find games
+      const tierOk =
+        myElapsedSec >= 20
+          ? Math.abs(TIER_ORDER.indexOf(me.tier) - TIER_ORDER.indexOf(other.tier)) <= 2 ||
+            me.tier === 'unranked' ||
+            other.tier === 'unranked'
+          : tiersCompatible(me.tier, other.tier);
+      return Math.abs(other.mmr - me.mmr) <= allowedDiff && tierOk;
     });
 
-    // Pair as soon as 2+ real players who clicked "Buscar partida" are compatible!
     if (candidates.length >= 2) {
       const selected = candidates.slice(0, 8);
-      const code = generateRankedCode();
+      const selectedIds = selected.map((p) => p.user_id as string);
 
+      // Atomic claim: delete selected players from queue and verify at least 2 were still unclaimed
+      const { data: claimedRows } = await admin
+        .from('matchmaking_queue')
+        .delete()
+        .in('user_id', selectedIds)
+        .select('user_id, mmr, tier, joined_at, search_window');
+
+      const claimedIds = (claimedRows ?? []).map((r) => r.user_id as string);
+
+      if (claimedIds.length < 2) {
+        // Concurrent request already claimed them; restore single leftover if needed
+        if (claimedRows && claimedRows.length === 1) {
+          await admin.from('matchmaking_queue').upsert({
+            ...claimedRows[0],
+            updated_at: new Date().toISOString(),
+          });
+        }
+        return NextResponse.json({ matched: false, queueSize: 1 });
+      }
+
+      const code = generateRankedCode();
       const { data: room, error: roomErr } = await admin
         .from('rooms')
         .insert({
@@ -199,8 +247,8 @@ export async function POST(request: Request) {
           name: `Ranked #${code.slice(2)}`,
           is_public: false,
           is_ranked: true,
-          host_id: selected[0].user_id,
-          max_players: selected.length,
+          host_id: claimedIds[0],
+          max_players: claimedIds.length,
           status: 'lobby',
           settings: { showSeconds: 4, hideSeconds: 12, hitboxRadius: 0.65 },
         })
@@ -214,22 +262,16 @@ export async function POST(request: Request) {
         );
       }
 
+      // Insert with is_ready: false — each client auto-marks Ready upon connecting to /room/[code]
+      // so Round 1 never starts before all matched browsers have loaded the 3D arena!
       await admin.from('room_players').insert(
-        selected.map((p) => ({
+        claimedIds.map((uid) => ({
           room_id: room.id,
-          user_id: p.user_id,
-          is_ready: true,
+          user_id: uid,
+          is_ready: false,
           is_alive: true,
         }))
       );
-
-      await admin
-        .from('matchmaking_queue')
-        .delete()
-        .in(
-          'user_id',
-          selected.map((p) => p.user_id)
-        );
 
       // Notify all matched players via Realtime Broadcast REST API
       const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -242,8 +284,8 @@ export async function POST(request: Request) {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          messages: selected.map((p) => ({
-            topic: `ranked-user:${p.user_id}`,
+          messages: claimedIds.map((uid) => ({
+            topic: `ranked-user:${uid}`,
             event: 'match_found',
             payload: { roomId: room.id, roomCode: room.code },
           })),
@@ -260,6 +302,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       matched: false,
       queueSize: candidates.length,
+      totalSearching: queueRows.length,
     });
   } catch (err) {
     return NextResponse.json(

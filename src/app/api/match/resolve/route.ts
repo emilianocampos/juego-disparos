@@ -132,7 +132,7 @@ export async function POST(request: Request) {
         .eq('id', matchId);
 
       // Award authoritative casual points (+ Ranked LP if ranked) before deleting room
-      await finalizeMatchOnServer({
+      const rankedResults = await finalizeMatchOnServer({
         matchId,
         roomId,
         isRanked: Boolean(matchInfo?.is_ranked),
@@ -151,6 +151,7 @@ export async function POST(request: Request) {
         matchEnded: true,
         winnerId,
         isTie,
+        rankedResults,
       });
 
       // Delete this finished room and any leftover finished rooms immediately

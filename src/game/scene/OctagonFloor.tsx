@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RigidBody, CuboidCollider, CylinderCollider } from '@react-three/rapier';
 import {
@@ -18,6 +18,16 @@ const dummy = new THREE.Object3D();
 const tmpColor = new THREE.Color();
 
 function FallingPhysicsTile({ tile }: { tile: ArenaTile }) {
+  const [active, setActive] = useState(true);
+
+  // Stop simulating fallen tiles after 3.6s (already deep below the pit) to keep mobile 60fps
+  useEffect(() => {
+    const t = setTimeout(() => setActive(false), 3600);
+    return () => clearTimeout(t);
+  }, []);
+
+  if (!active) return null;
+
   return (
     <RigidBody
       type="dynamic"
@@ -30,7 +40,7 @@ function FallingPhysicsTile({ tile }: { tile: ArenaTile }) {
       colliders={false}
     >
       <CuboidCollider args={[tile.width * 0.48, 0.18, tile.depth * 0.48]} />
-      <mesh castShadow receiveShadow>
+      <mesh>
         <boxGeometry args={[tile.width, 0.36, tile.depth]} />
         <meshStandardMaterial
           color="#243866"

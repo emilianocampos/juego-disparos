@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient as createServerSupabase } from '@/lib/supabase/server';
 import { broadcastEvent, getAdminClient } from '@/lib/supabase/admin';
+import { finalizeMatchOnServer } from '@/lib/game/finalizeMatchServer';
 
 async function fetchNormalizedMembers(roomId: string) {
   const admin = getAdminClient();
@@ -70,12 +71,72 @@ export async function POST(request: Request) {
     }
 
     if (body.action === 'leave') {
+      // Mid-match leave: treat as elimination (+ Ranked abandonment penalty if ranked)
+      if (room.status === 'playing') {
+        await admin
+          .from('room_players')
+          .update({ is_alive: false })
+          .eq('room_id', room.id)
+          .eq('user_id', user.id);
+
+        const { data: allPlayers } = await admin
+          .from('room_players')
+          .select('user_id, is_alive')
+          .eq('room_id', room.id);
+
+        const alive = (allPlayers ?? []).filter((p) => p.is_alive);
+        const participantIds = (allPlayers ?? []).map((p) => p.user_id as string);
+
+        if (alive.length <= 1) {
+          const winnerId = alive.length === 1 ? (alive[0].user_id as string) : null;
+          const isTie = alive.length === 0;
+
+          const { data: match } = await admin
+            .from('matches')
+            .select('id, is_ranked, ended_at')
+            .eq('room_id', room.id)
+            .order('started_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+          let rankedResults = {};
+          if (match && !match.ended_at) {
+            await admin
+              .from('matches')
+              .update({ ended_at: new Date().toISOString(), winner_id: winnerId })
+              .eq('id', match.id);
+
+            rankedResults = await finalizeMatchOnServer({
+              matchId: match.id,
+              roomId: room.id,
+              isRanked: Boolean(match.is_ranked),
+              winnerId,
+              isTie,
+              participantIds,
+              abandonedUserIds: [user.id],
+            });
+          }
+
+          await broadcastEvent(`room:${room.id}`, 'match_ended', {
+            winnerId,
+            isTie,
+            rankedResults,
+          });
+
+          await admin.from('room_players').delete().eq('room_id', room.id);
+          await admin.from('rooms').delete().eq('id', room.id);
+          return NextResponse.json({ ok: true, closed: true });
+        }
+
+        return NextResponse.json({ ok: true });
+      }
+
       const isHost = room.host_id === user.id;
 
-      if (isHost && room.status === 'lobby') {
-        // Host left the waiting room -> delete the room and notify all guests
+      if ((isHost || room.is_ranked) && room.status === 'lobby') {
+        // Host (or anyone cancelling a Ranked pre-match lobby) closes the room
         await broadcastEvent(`room:${room.id}`, 'room_closed', {
-          reason: 'El anfitrión cerró la sala.',
+          reason: 'La sala fue cerrada.',
         });
         await admin.from('room_players').delete().eq('room_id', room.id);
         await admin.from('rooms').delete().eq('id', room.id);
