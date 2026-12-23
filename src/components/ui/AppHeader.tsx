@@ -16,6 +16,11 @@ export function AppHeader({ profile }: AppHeaderProps) {
   const pathname = usePathname();
   const router = useRouter();
 
+  // Never render the navigation bar inside live game routes
+  if (pathname.startsWith('/practice') || pathname.startsWith('/room')) {
+    return null;
+  }
+
   async function handleSignOut() {
     const supabase = createClient();
     await supabase.auth.signOut();

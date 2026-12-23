@@ -283,7 +283,7 @@ export function PracticeArenaClient({ username }: { username: string }) {
   }, []);
 
   return (
-    <div className="relative h-[100dvh] w-screen overflow-hidden bg-[#060a16]">
+    <div className="fixed inset-0 h-[100dvh] w-screen overflow-hidden bg-[#060a16]">
       <ArenaCanvas onFireShot={handleFireShot} onPlayerFall={handleLocalFall} />
       <GameHUD />
       <TouchControls onFireShot={handleFireShot} />

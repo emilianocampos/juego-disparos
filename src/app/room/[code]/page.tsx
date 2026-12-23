@@ -2,7 +2,6 @@ import { notFound, redirect } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/server';
 import { broadcastEvent, getAdminClient } from '@/lib/supabase/admin';
-import { AppHeader } from '@/components/ui/AppHeader';
 import { RoomClient, type RoomMember } from '@/components/room/RoomClient';
 import type { Profile, Room } from '@/lib/supabase/types';
 
@@ -81,7 +80,6 @@ export default async function RoomPage({
   if (roomFull) {
     return (
       <div className="flex flex-1 flex-col bg-octagon-grid">
-        <AppHeader profile={profileData as Profile} />
         <main className="mx-auto flex max-w-md flex-1 flex-col items-center justify-center px-4 text-center space-y-4">
           <div className="rounded-2xl border border-amber-400/40 bg-[#0c1224] p-6 space-y-3">
             <h1 className="text-xl font-black text-white">Sala llena</h1>
@@ -126,7 +124,6 @@ export default async function RoomPage({
 
   return (
     <div className="flex flex-1 flex-col bg-octagon-grid">
-      {room.status !== 'playing' && <AppHeader profile={profileData as Profile} />}
       <RoomClient
         initialRoom={room}
         initialMembers={initialMembers}
